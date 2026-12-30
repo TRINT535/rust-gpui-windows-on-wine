@@ -233,6 +233,35 @@ Disk/timing notes from the build: peak free space dropped to ~3.4 GB
 `out/` (git-ignored) for incremental patch work; delete it with
 `rm -rf out/build` when only the tarball is needed.
 
+### Manual test on the self-built Wine (Wayland desktop, virtual desktop)
+
+The self-built Wine does not map GPUI's top-level window under Mutter
+(it stays Iconic/Unmapped in multi-monitor virtual-screen geometry,
+although the same build maps and renders correctly under Xvfb and inside
+Wine's virtual-desktop container). Manual testing therefore ran inside
+`wine explorer /desktop=...` on the real desktop:
+
+- **Fonts are inconsistent**: some Vietnamese codepoints (e.g. `ướ`, `ổ`,
+  `ử` in small text) render as boxes while others (title, list rows,
+  input placeholder) render correctly. DejaVu/Noto are registered in the
+  prefix, so this is a fallback-selection difference vs the soda runner
+  (suspected Wine-Staging dwrite interference; open item).
+- **Vietnamese IME (UniKey) still drops characters** — same Wine IME
+  limitation as on the soda runner; synthetic precomposed keys work.
+- **Shift+Left/Right selection and Ctrl+arrows do nothing** — limitation
+  of the spike app (no selection model; modifier chords unhandled), not
+  of Wine. Arrow keys themselves move the cursor, Backspace works.
+- **Mouse-wheel scrolling updates the scroll offset but the list does not
+  repaint** until another interaction (e.g. opening the second window)
+  forces a redraw; resizing the main window restores correct repainting,
+  and opening the second window again reintroduces the staleness. Treat
+  as a present-synchronisation fragility of the dcomp implementation;
+  the soda runner showed the related symptom (second window black until
+  moved/resized). On Xvfb automation earlier, scrolling repainted
+  correctly.
+- The soda-runner instance left idle on the desktop eventually hung;
+  the self-built instance did not show this during the session.
+
 ## Licensing notes for redistribution
 
 - Wine is LGPL-2.1-or-later. Redistributing a built Wine tarball
