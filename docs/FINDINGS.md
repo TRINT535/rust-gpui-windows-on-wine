@@ -10,7 +10,7 @@ missing APIs are implemented: DirectComposition, DirectManipulation and
 both lack all three. The patch series by giang17 (written for JUCE 8
 plugin GUIs) implements them; the soda-d2d1 runner packages that series
 on a Valve base and is the environment where the end-to-end success below
-was recorded. Self-building that series onto current WineHQ + Staging,
+was recorded. Self-building that series onto current WineHQ,
 testing after every patch layer, is this repository's main task.
 
 ## Environment
@@ -110,7 +110,8 @@ Caveats, recorded here deliberately:
   inspectable.
 - We therefore use it only as the *reference that the combination works*;
   the goal of this repository is a self-built equivalent from pinned
-  sources (see `scripts/build-wine.sh`).
+  sources (see `scripts/build-wine.sh` and the captured patch series in
+  `patches/`).
 
 Also required on that runner: `icuuc.dll`/`icuin.dll`/`icu.dll` copied
 from a Kron4ek prefix (the soda build was compiled without ICU), plus our
@@ -195,19 +196,20 @@ Built inside a rootless Podman container (`Containerfile`,
 `scripts/build-wine.sh`), x86_64-only, `--disable-tests --without-vkd3d
 --without-wayland`, MinGW-w64 PE toolchain. Published artefact:
 `wine-11.22-gpui-x86_64.tar.xz`, SHA-256
-`4f5217b6c74435a608355aca3286152548c2b4842c2aef237ccfaf0308e0d022`
-(found in `out/SHA256SUMS` next to `BUILDINFO.txt` with the exact pins).
+`39270108e0e5825835ac8f1a7c188ef0c6fd32fce7ec9cc1d1df32066aca67d6`
+(found in `out/SHA256SUMS` next to `BUILDINFO.txt` with the exact pins;
+`staging=not-applied` — see the correction subsection below).
 
 Porting was incremental, testing the GPUI example after every layer:
 
 | Stage | Result |
 |---|---|
-| Base: WineHQ 11.22 + Wine-Staging (`patchinstall.py --all`) | Builds clean. GPUI fails exactly like Kron4ek stock (font panic at `text_system.rs:629`) — baseline equivalence confirmed |
+| Base: WineHQ 11.22 (Wine-Staging was claimed via a `.staging-applied` marker but is verified **not** applied — see correction below) | Builds clean. GPUI fails exactly like Kron4ek stock (font panic at `text_system.rs:629`) — baseline equivalence confirmed |
 | + 0003 (dwrite) | Applied cleanly. Fonts resolve; window renders with `GPUI_DISABLE_DIRECT_COMPOSITION=1` |
 | + 0002 (DirectComposition) | Manual merge: `device.c` implementation spliced from the reject file (its main hunk no longer matches 11.22 stubs); `dcomp.idl` needed deduplication — upstream 11.22 already defines 15 of the interfaces the patch adds, byte-identical; only `IDCompositionDevice4/5`, `IDCompositionTexture`, `IDCompositionDynamicTexture` are genuinely new |
 | + 0004 (dxgi/d3d11 composition) | Two hunks in `dlls/dxgi/swapchain.c` merged by hand. Upstream 11.22 already has a wined3d-level frame-latency waitable object, so the patch's dxgi-level event creation was *not* ported (present-side `SetEvent` kept, guarded) |
 | + 0005 (wined3d present) | **Partial.** Headers/spec/cs/swapchain/device/directx/stateblock/utils applied (some by hand). Deliberately skipped: `texture_vk.c` reverted to pre-patch state (Vulkan blit optimisation, unused on the GL path); `context_gl.c` BO-recycling not ported — `wined3d_context_gl_pop_free_bo` is a stub returning FALSE so callers allocate fresh buffers as upstream does. Remaining reject files (`adapter_gl.c`, `texture_gl.c`, `d3d11/device.c`, rest of `context_gl.c`) are optimisation/refinement hunks to port later |
-| + 0006 (win32u/winex11) | Applied with manual merges in `init.c` (dcomp-target offscreen skip, present guard), `bitblt.c` (black-flush suppression), `mouse.c` (null-hwnd release fallback; 11.22's refactored input helpers needed an explicit `INPUT` struct), `window.c` (focus-hint allowance) |
+| + 0006 (win32u/winex11) | Applied with manual merges in `init.c` (dcomp-target offscreen skip, present guard), `bitblt.c` (black-flush suppression), `mouse.c` (null-hwnd release fallback; 11.22's refactored input helpers needed an explicit `INPUT` struct), `window.c` (focus-hint allowance, hand-merged: the Mutter `XSetInputFocus` reset line does not exist in 11.22 and was not reintroduced). `window.c` was temporarily reverted while diagnosing the Mutter mapping issue, then kept and re-merged by decision |
 
 Verified on the self-built Wine (Xvfb automation + Wayland desktop):
 
@@ -221,9 +223,10 @@ Verified on the self-built Wine (Xvfb automation + Wayland desktop):
   **not** inherited by this build.
 - Known remaining difference vs the soda runner: some Vietnamese glyphs
   (e.g. `ướ`, `ổ`, `ử`) show as boxes in small text despite DejaVu/Noto
-  being registered in the prefix — the font-fallback path differs when
-  Wine-Staging's dwrite patches are in the tree. Cosmetic for now; listed
-  here as an open porting item.
+  being registered in the prefix. Earlier notes suspected Wine-Staging
+  dwrite interference; the correction below shows Staging is not in this
+  build at all, so the cause is open (0003 port vs the soda/Valve base).
+  Cosmetic for now; listed here as an open porting item.
 - GPUI's clipboard cache-after-own-copy sequence (paste returning stale
   own-copy content) was only reproduced on the soda runner; not retested
   end-to-end on this build.
@@ -232,6 +235,37 @@ Disk/timing notes from the build: peak free space dropped to ~3.4 GB
 (build tree ≈ 2.3 GB + staging + tarball). The build tree is kept under
 `out/` (git-ignored) for incremental patch work; delete it with
 `rm -rf out/build` when only the tarball is needed.
+
+### Correction: the base is upstream-only; captured patch series
+
+Diffing the build tree against a pristine WineHQ 11.22 tarball shows
+only **44 files** changed (7,336 insertions, 43 deletions) — exactly
+the giang17 layers 0002–0006 as hand-merged, and **no Wine-Staging**:
+the staging-added fonts (`fonts/arial.ttf`, …), `programs/winecfg/staging.c`,
+the d3drm StarWars implementation and the Staging LICENSE exceptions
+are all absent, although a `.staging-applied` marker file existed (the
+in-container `patchinstall.py` run evidently applied none of the
+Staging patches). Consequences:
+
+- `BUILDINFO.txt` of earlier packages (`staging_tag=v11.22`) was
+  inaccurate. The current package records `staging=not-applied`.
+- Suspicions filed against "Staging" earlier (glyph fallback, Mutter
+  mapping) are re-opened: neither can be a Staging interaction in this
+  build. The Mutter mapping failure therefore belongs to the
+  upstream + giang17 combination (the soda runner maps correctly on
+  its Valve base).
+- The full delta is now captured as `patches/wine-11.22-gpui.patch`
+  (git diff against the pristine tarball, with provenance header).
+  Verified: it applies cleanly to a fresh upstream extraction and
+  reproduces all 44 build-tree files byte-for-byte. The unported 0005
+  hunks are preserved in `patches/rejected-0005/`.
+- `scripts/build-wine.sh` defaults to this captured series against
+  upstream (`GPUI_PATCH_MODE=captured`); Wine-Staging is opt-in
+  (`GPUI_APPLY_STAGING=1`, experimental, may reject), and the soda
+  fetch mode remains for provenance. An incremental rebuild +
+  repackaging after re-merging 0006 `window.c` produced a tarball
+  whose PE DLLs and `winex11.so` all hash-match the staging install
+  dir, and the GPUI example renders under Xvfb on it (smoke-tested).
 
 ### Manual test on the self-built Wine (Wayland desktop, virtual desktop)
 
@@ -244,8 +278,9 @@ Wine's virtual-desktop container). Manual testing therefore ran inside
 - **Fonts are inconsistent**: some Vietnamese codepoints (e.g. `ướ`, `ổ`,
   `ử` in small text) render as boxes while others (title, list rows,
   input placeholder) render correctly. DejaVu/Noto are registered in the
-  prefix, so this is a fallback-selection difference vs the soda runner
-  (suspected Wine-Staging dwrite interference; open item).
+  prefix, so this is a fallback-selection difference vs the soda runner.
+  (Earlier suspicion of Wine-Staging dwrite interference is ruled out:
+  Staging is verified absent from this build; cause open.)
 - **Vietnamese IME (UniKey) still drops characters** — same Wine IME
   limitation as on the soda runner; synthetic precomposed keys work.
 - **Shift+Left/Right selection and Ctrl+arrows do nothing** — limitation

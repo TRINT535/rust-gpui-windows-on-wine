@@ -27,10 +27,13 @@ the investigation so the build remains reproducible.
 - Role: rebased/squashed port of the giang17 series onto the Valve
   bleeding-edge Wine tree, packaged as a Bottles "Soda" runner. This is
   the runner on which GPUI was first verified to work end-to-end.
-- Note: **we do not redistribute their binary.** Our build scripts fetch
-  the patch files from this pinned commit at build time (or from giang17
-  directly) and compile Wine ourselves. Audit notes on this repository
-  are summarised in `docs/FINDINGS.md`.
+- Note: **we do not redistribute their binary.** We compile Wine
+  ourselves: `scripts/build-wine.sh` can fetch the patch files from
+  this pinned commit at build time (`GPUI_PATCH_MODE=soda`), and the
+  default build instead applies `patches/wine-11.22-gpui.patch`, the
+  hand-merged series derived from these layers against WineHQ 11.22
+  (see `patches/README.md`). Audit notes on this repository are
+  summarised in `docs/FINDINGS.md`.
 
 ### mklnln/wine-d2d1-dcomp
 
@@ -41,14 +44,18 @@ the investigation so the build remains reproducible.
 
 ## Wine bases and build systems
 
-### WineHQ — wine 11.22 + Wine-Staging v11.22 (planned build base)
+### WineHQ — wine 11.22 (build base); Wine-Staging v11.22 (opt-in experiment)
 
 - URLs: https://dl.winehq.org/wine/source/11.x/wine-11.22.tar.xz ,
   https://github.com/wine-staging/wine-staging (tag `v11.22`)
-- Role: the base our self-build targets, mirroring how Kron4ek builds
-  their Staging variants. Wine itself is LGPL-2.1-or-later; see
-  `COPYING.LIB` in the Wine sources, which we ship alongside any built
-  tarball we publish.
+- Role: the tested self-build targets pristine upstream 11.22.
+  Wine-Staging was initially claimed (and a marker file created) but
+  verification showed the Staging patchset was never effectively
+  applied to the tested tree; `scripts/build-wine.sh` therefore
+  defaults to `GPUI_APPLY_STAGING=0` (see `docs/FINDINGS.md`,
+  "Correction: the base is upstream-only"). Wine itself is
+  LGPL-2.1-or-later; see `COPYING.LIB` in the Wine sources, which we
+  ship alongside any built tarball we publish.
 
 ### ValveSoftware/wine — tag `experimental-wine-bleeding-edge-11.0-406792-20260730-p6ed41e-w6eabc7-d6227b6-v651f17` (commit `6eabc775098aad00a293cb39772233560ea39d14`)
 

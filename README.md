@@ -18,7 +18,7 @@ listed in [NOTICE.md](NOTICE.md).
   Wine fail at renderer/font initialisation. Verified by running and by
   reading the sources.
 - The patch series by giang17 (created for JUCE 8 plugin GUIs) implements
-  exactly those pieces. Porting it to current WineHQ + Wine-Staging is the
+  exactly those pieces. Porting it to current WineHQ is the
   goal of this repository: build from source, test after every patch layer.
 - This repository contains our own glue code (a DirectManipulation stub DLL,
   a clipboard probe, an `fxc` shim) and build recipes. It does **not**
@@ -32,6 +32,8 @@ scripts/
   build-wine.sh        build Wine from pinned sources inside the container
   setup-prefix.sh      init a prefix, install the DirectManipulation stub
   run-and-verify.sh    launch the example on Xvfb and capture a screenshot
+patches/               captured patch series vs pristine WineHQ 11.22
+                       (hand-merged giang17 layers; see patches/README.md)
 dm-stub/               no-op directmanipulation.dll (Rust cdylib)
 clip-test/             minimal Win32 clipboard probe (NULL vs HWND variants)
 fxc-helper/            fxc.exe replacement running under Wine (D3DCompileFromFile)
@@ -48,9 +50,9 @@ NOTICE.md              attribution for every upstream project we rely on
 | GPUI Windows cross-build from Linux | Works, incl. release via precompiled shaders (`GPUI_SHADERS_DIR`) |
 | GPUI on stock Wine (Kron4ek Staging 11.22) | Fails: DirectComposition / DirectManipulation / `GetMatchingFonts` stubs |
 | GPUI on patched Wine (soda-d2d1 runner) | Works for window/text/mouse/scroll/dialogs; see matrix in FINDINGS |
-| Self-built Wine from pinned sources | In progress (this repository's main task) |
+| Self-built Wine from pinned sources | Works: upstream WineHQ 11.22 + the captured giang17 series (`patches/`); GPUI renders with composition on. Open issues: Mutter window mapping, some boxed Vietnamese glyphs, scroll repaint staleness (see FINDINGS) |
 | Vietnamese IME (UniKey) under Wine | Fails (characters dropped) — Wine IME limitation |
-| Clipboard with apps outside Wine | Fails both directions on the patched runner (see FINDINGS) |
+| Clipboard with apps outside Wine | Fails both directions on the soda runner; on the self-built Wine both directions work in isolation tests (see FINDINGS) |
 
 ## Trying the example
 
@@ -92,9 +94,13 @@ Kết quả chính:
   qua shim `fxc` tự viết trong repo này).
 - Dưới Wine đã vá (patch series của giang17, vốn làm cho plugin JUCE), cửa sổ
   GPUI hiển thị, gõ phím, cuộn chuột, hộp thoại chọn file đều hoạt động.
-- Giới hạn còn lại của Wine: bộ gõ tiếng Việt UniKey mất ký tự, clipboard
-  không qua lại được giữa Wine và desktop Linux (đã chẩn đoán tới tầng
-  đồng bộ clipboard X11 của Wine), cửa sổ thứ hai cần kéo/resize mới vẽ lần đầu.
+- Giới hạn còn lại: bộ gõ tiếng Việt UniKey mất ký tự dưới Wine; trên
+  runner Soda clipboard không qua lại được với desktop Linux, còn trên
+  bản tự build của repo này thì clipboard qua lại được cả hai chiều
+  (kiểm chứng cô lập). Vẫn còn lỗi mở: cửa sổ chính bị Wine biến thành
+  Iconic dưới Mutter (chạy trong Virtual Desktop thì bình thường), một
+  số glyph tiếng Việt hiển thị thành ô vuông ở cỡ chữ nhỏ, và danh sách
+  cuộn không tự vẽ lại sau khi mở cửa sổ thứ hai.
 
 Repo này chỉ chứa code tự viết và công thức build từ nguồn đã pin (không
 phân phối binary Wine của bất kỳ bên nào). Chi tiết xem `docs/FINDINGS.md`
