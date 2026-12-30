@@ -10,3 +10,5 @@ prefix*/
 *.tar.gz
 *.log
 *.cso
+# Local handoff checkpoint — temporary, never commit.
+/docs/HANDOFF.md
