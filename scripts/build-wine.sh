@@ -155,7 +155,6 @@ CFLAGS="-O2 -march=x86-64 -msse3" ./configure \
     --enable-archs=x86_64 \
     --disable-tests \
     --without-vkd3d \
-    --without-wayland \
     ${EXTRA_CONFIGURE_FLAGS:-}
 
 make -j"$JOBS"
@@ -180,7 +179,7 @@ tar -cJf "$OUT_DIR/$PACKAGE" -C "$STAGING_DIR" .
         echo "patch_ref=$PATCH_REF"
         echo "captured_patch_sha256=$CAPTURED_PATCH_SHA256"
         echo "soda_commit=$SODA_COMMIT"
-        echo "configure_flags=--enable-archs=x86_64 --disable-tests --without-vkd3d --without-wayland"
+        echo "configure_flags=--enable-archs=x86_64 --disable-tests --without-vkd3d"
         echo "cflags=-O2 -march=x86-64 -msse3"
         echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } > BUILDINFO.txt
