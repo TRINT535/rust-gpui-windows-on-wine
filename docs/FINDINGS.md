@@ -261,6 +261,14 @@ Wine's virtual-desktop container). Manual testing therefore ran inside
   correctly.
 - The soda-runner instance left idle on the desktop eventually hung;
   the self-built instance did not show this during the session.
+  Log check afterwards: the soda GPUI log shows a clean startup
+  (11:57 UTC) and then silence — no panic or error lines, consistent
+  with a present/vsync stall rather than a crash. The virtual-desktop
+  session produced **no GPUI log at all**: launching through
+  `wine explorer /desktop=...` detaches the child's stdout, so
+  `env_logger` output is lost. For diagnosable runs, launch via
+  `wine cmd /c ...` inside the virtual desktop (or run without the
+  explorer shell and accept the mapping limitation).
 
 ## Licensing notes for redistribution
 
