@@ -1,6 +1,7 @@
 //! Extended GPUI verification app: component matrix for GPUI on Windows/Wine —
-//! counter, Vietnamese text input (EntityInputHandler), scrolling list,
-//! clipboard (button copy/paste), file dialog, second window, resize.
+//! counter, Vietnamese text input (EntityInputHandler) with selection and
+//! word jumps, scrolling list, clipboard (button copy/paste), file dialog,
+//! second window, resize.
 use gpui::{
     canvas, div, px, rgb, size, App, AppContext, Bounds, ClipboardItem, Context,
     ElementInputHandler, EntityInputHandler, FocusHandle, InteractiveElement, IntoElement,
@@ -15,10 +16,16 @@ struct AppView {
     count: i32,
     text: String,
     cursor: usize,
+    /// Byte index where shift-selection started; `None` = no selection.
+    selection_anchor: Option<usize>,
+    /// Last painted bounds of the text-input element (window coordinates),
+    /// recorded by the canvas paint closure for click-to-position.
+    input_bounds: Option<Bounds<gpui::Pixels>>,
     focus_handle: FocusHandle,
     scroll_handle: ScrollHandle,
     status: String,
     last_key: String,
+    did_activate: bool,
     pending_prompt:
         Option<futures::channel::oneshot::Receiver<gpui::Result<Option<Vec<std::path::PathBuf>>>>>,
 }
@@ -32,13 +39,48 @@ impl AppView {
         p
     }
 
+    /// Non-empty selection as a byte range, if any.
+    fn selection_range(&self) -> Option<Range<usize>> {
+        let anchor = self.selection_anchor?;
+        let c = self.clamp_cursor(self.cursor);
+        let a = self.clamp_cursor(anchor);
+        if a == c {
+            None
+        } else {
+            Some(a.min(c)..a.max(c))
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.selection_anchor = None;
+    }
+
+    /// Delete the selected range if there is one. Returns true when a
+    /// selection was consumed (callers then skip their normal edit).
+    fn delete_selection(&mut self) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        self.text.replace_range(range.clone(), "");
+        self.cursor = range.start;
+        self.clear_selection();
+        true
+    }
+
     fn insert_at_cursor(&mut self, ins: &str) {
+        if self.delete_selection() {
+            // fall through: insert at the collapsed cursor
+        }
         let c = self.clamp_cursor(self.cursor);
         self.text.insert_str(c, ins);
         self.cursor = c + ins.len();
+        self.clear_selection();
     }
 
     fn backspace(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let c = self.clamp_cursor(self.cursor);
         if c > 0 {
             let prev = self.text[..c]
@@ -52,6 +94,9 @@ impl AppView {
     }
 
     fn delete(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         let c = self.clamp_cursor(self.cursor);
         if c < self.text.len() {
             let next = self.text[c..]
@@ -96,7 +141,70 @@ impl AppView {
         }
     }
 
+    /// Byte index of the previous/next word boundary from the cursor
+    /// (word chars: alphanumeric or `_`). Ctrl+Left goes to the start of
+    /// the previous word; Ctrl+Right to the start of the next word.
+    fn word_target(&self, forward: bool) -> usize {
+        fn is_word(c: char) -> bool {
+            c.is_alphanumeric() || c == '_'
+        }
+        let chars: Vec<(usize, char)> = self.text.char_indices().collect();
+        let c = self.clamp_cursor(self.cursor);
+        // char position of the cursor (number of chars before it)
+        let pos = chars.iter().filter(|(i, _)| *i < c).count();
+        if forward {
+            let mut i = pos;
+            // stage 1: skip separators to the next word start
+            while i < chars.len() && !is_word(chars[i].1) {
+                i += 1;
+            }
+            if i == pos {
+                // cursor was on a word char: skip this word and the
+                // separators after it to land on the next word start
+                while i < chars.len() && is_word(chars[i].1) {
+                    i += 1;
+                }
+                while i < chars.len() && !is_word(chars[i].1) {
+                    i += 1;
+                }
+            }
+            chars.get(i).map(|(idx, _)| *idx).unwrap_or(self.text.len())
+        } else {
+            let mut i = pos;
+            // stage 1: skip separators backward
+            while i > 0 && !is_word(chars[i - 1].1) {
+                i -= 1;
+            }
+            // stage 2: skip the word backward to its start
+            while i > 0 && is_word(chars[i - 1].1) {
+                i -= 1;
+            }
+            if i == 0 {
+                0
+            } else {
+                chars[i].0
+            }
+        }
+    }
+
+    fn move_cursor_word(&mut self, forward: bool) {
+        self.cursor = self.word_target(forward);
+        self.clear_selection();
+    }
+
+    /// Move the cursor, extending the selection when `extend` is set.
+    fn move_cursor_extend(&mut self, target: usize) {
+        if self.selection_anchor.is_none() {
+            self.selection_anchor = Some(self.clamp_cursor(self.cursor));
+        }
+        self.cursor = target;
+        if self.selection_range().is_none() {
+            self.clear_selection();
+        }
+    }
+
     fn move_cursor(&mut self, delta: i32) {
+        self.clear_selection();
         if delta < 0 {
             let c = self.clamp_cursor(self.cursor);
             self.cursor = self.text[..c]
@@ -112,6 +220,44 @@ impl AppView {
                 .map(|(i, _)| c + i)
                 .unwrap_or(self.text.len());
         }
+    }
+
+    /// Byte index of the character boundary nearest `x` (pixels from the
+    /// start of the text), measured with the same font the input div
+    /// renders with (default font at rems(1) = 16px).
+    fn index_for_x(&self, x: gpui::Pixels, window: &mut Window) -> usize {
+        if self.text.is_empty() {
+            return 0;
+        }
+        let runs = [gpui::TextRun {
+            len: self.text.len(),
+            font: gpui::Font::default(),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }];
+        let layout = window
+            .text_system()
+            .layout_line(self.text.as_str(), px(16.0), &runs, None);
+        let mut glyphs: Vec<(usize, gpui::Pixels)> = Vec::new();
+        for run in &layout.runs {
+            for glyph in &run.glyphs {
+                glyphs.push((glyph.index, glyph.position.x));
+            }
+        }
+        glyphs.sort_by_key(|(idx, _)| *idx);
+        glyphs.dedup_by_key(|(idx, _)| *idx);
+        if glyphs.is_empty() {
+            return 0;
+        }
+        for pair in glyphs.windows(2) {
+            let mid = (pair[0].1 + pair[1].1) / 2.0;
+            if x < mid {
+                return self.clamp_cursor(pair[0].0);
+            }
+        }
+        self.text.len()
     }
 }
 
@@ -138,12 +284,24 @@ impl EntityInputHandler for AppView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let c = self.clamp_cursor(self.cursor);
-        let u16pos = self.text[..c].encode_utf16().count();
-        Some(UTF16Selection {
-            range: u16pos..u16pos,
-            reversed: false,
-        })
+        let to_u16 = |text: &str, byte_idx: usize| text[..byte_idx].encode_utf16().count();
+        match self.selection_range() {
+            Some(range) => Some(UTF16Selection {
+                reversed: self
+                    .selection_anchor
+                    .map(|a| self.clamp_cursor(a) > self.clamp_cursor(self.cursor))
+                    .unwrap_or(false),
+                range: to_u16(&self.text, range.start)..to_u16(&self.text, range.end),
+            }),
+            None => {
+                let c = self.clamp_cursor(self.cursor);
+                let u16pos = to_u16(&self.text, c);
+                Some(UTF16Selection {
+                    range: u16pos..u16pos,
+                    reversed: false,
+                })
+            }
+        }
     }
 
     fn marked_text_range(
@@ -165,13 +323,17 @@ impl EntityInputHandler for AppView {
     ) {
         let (s, e) = match range {
             Some(r) => (self.clamp_cursor(r.start), self.clamp_cursor(r.end)),
-            None => {
-                let c = self.clamp_cursor(self.cursor);
-                (c, c)
-            }
+            None => match self.selection_range() {
+                Some(sel) => (sel.start, sel.end),
+                None => {
+                    let c = self.clamp_cursor(self.cursor);
+                    (c, c)
+                }
+            },
         };
         self.text.replace_range(s..e, text);
         self.cursor = s + text.len();
+        self.clear_selection();
         self.last_key = format!(
             "insert_in_handler {:?} ({} chars)",
             text,
@@ -204,11 +366,14 @@ impl EntityInputHandler for AppView {
 
     fn character_index_for_point(
         &mut self,
-        _point: gpui::Point<gpui::Pixels>,
-        _window: &mut Window,
+        point: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(self.clamp_cursor(self.cursor))
+        // `point` is in element coordinates; the text starts after the
+        // container's px_2 padding (0.5rem = 8px).
+        let byte_idx = self.index_for_x(point.x - px(8.0), window);
+        Some(self.text[..byte_idx].encode_utf16().count())
     }
 
     fn text_length_utf16(
@@ -246,14 +411,32 @@ impl Render for SecondView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.did_activate {
+            self.did_activate = true;
+            // Deferred activation: GPUI's creation-time activate runs before
+            // Wine finalises the minimized placement; re-activating after the
+            // first frame lets its SW_RESTORE path un-minimize the window.
+            cx.on_next_frame(window, |_view, window, _cx| {
+                window.activate_window();
+            });
+        }
         let view = cx.entity();
         let focus_handle = self.focus_handle.clone();
         let size_now = window.viewport_size();
         let cursor = self.clamp_cursor(self.cursor);
-        let mut display = self.text.clone();
-        display.insert(cursor, '|');
         let n_chars = self.text.chars().count();
         let cursor_chars = self.text[..cursor].chars().count();
+        let sel_range = self.selection_range();
+        let sel_info = sel_range
+            .as_ref()
+            .map(|r| {
+                format!(
+                    " sel {}..{}",
+                    self.text[..r.start].chars().count(),
+                    self.text[..r.end].chars().count()
+                )
+            })
+            .unwrap_or_default();
 
         div()
             .flex()
@@ -321,7 +504,7 @@ impl Render for AppView {
                             .child(SharedString::from("+1")),
                     ),
             )
-            // Text field: focusable div + canvas overlay registering EntityInputHandler during paint.
+            // Text field: focusable div + canvas registering EntityInputHandler during paint.
             .child(
                 div()
                     .id("text-input")
@@ -340,21 +523,76 @@ impl Render for AppView {
                         gpui::MouseButton::Left,
                         cx.listener({
                             let fh = self.focus_handle.clone();
-                            move |_view, _ev, window, cx| {
+                            move |view, ev: &gpui::MouseDownEvent, window, cx| {
                                 window.focus(&fh, cx);
+                                // Click-to-position: convert the window-space
+                                // click point to text-relative x and place
+                                // the cursor at the nearest char boundary.
+                                if let Some(bounds) = view.input_bounds {
+                                    let rel_x = ev.position.x - bounds.origin.x - px(8.0);
+                                    view.cursor = view.index_for_x(rel_x, window);
+                                    view.clear_selection();
+                                    cx.notify();
+                                }
                             }
                         }),
                     )
                     .on_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
                         let ks = &event.keystroke;
-                        view.last_key = format!("key={} char={:?}", ks.key, ks.key_char);
+                        let shift = ks.modifiers.shift;
+                        let ctrl = ks.modifiers.control;
+                        view.last_key = format!(
+                            "key={} char={:?} shift={} ctrl={}",
+                            ks.key, ks.key_char, shift, ctrl
+                        );
                         match ks.key.as_str() {
                             "backspace" => view.backspace(),
                             "delete" => view.delete(),
+                            "left" if ctrl && shift => {
+                                let t = view.word_target(false);
+                                view.move_cursor_extend(t);
+                            }
+                            "left" if ctrl => view.move_cursor_word(false),
+                            "left" if shift => {
+                                let mut v = view.cursor;
+                                // move one char left as the extend target
+                                let c = view.clamp_cursor(v);
+                                v = view.text[..c]
+                                    .char_indices()
+                                    .last()
+                                    .map(|(i, _)| i)
+                                    .unwrap_or(0);
+                                view.move_cursor_extend(v);
+                            }
                             "left" => view.move_cursor(-1),
+                            "right" if ctrl && shift => {
+                                let t = view.word_target(true);
+                                view.move_cursor_extend(t);
+                            }
+                            "right" if ctrl => view.move_cursor_word(true),
+                            "right" if shift => {
+                                let c = view.clamp_cursor(view.cursor);
+                                let v = view.text[c..]
+                                    .char_indices()
+                                    .nth(1)
+                                    .map(|(i, _)| c + i)
+                                    .unwrap_or(view.text.len());
+                                view.move_cursor_extend(v);
+                            }
                             "right" => view.move_cursor(1),
-                            "home" => view.cursor = 0,
-                            "end" => view.cursor = view.text.len(),
+                            "home" if shift => view.move_cursor_extend(0),
+                            "home" => {
+                                view.cursor = 0;
+                                view.clear_selection();
+                            }
+                            "end" if shift => {
+                                let t = view.text.len();
+                                view.move_cursor_extend(t);
+                            }
+                            "end" => {
+                                view.cursor = view.text.len();
+                                view.clear_selection();
+                            }
                             _ => {}
                         }
                         cx.notify();
@@ -365,15 +603,55 @@ impl Render for AppView {
                             .child(SharedString::from("Nhấn vào đây rồi gõ tiếng Việt…"))
                             .into_any_element()
                     } else {
+                        // Render as segments so the selection can be
+                        // highlighted; '|' marks the cursor position.
+                        let mut bounds: Vec<usize> = vec![0, self.text.len(), cursor];
+                        if let Some(r) = &sel_range {
+                            bounds.push(r.start);
+                            bounds.push(r.end);
+                        }
+                        bounds.sort();
+                        bounds.dedup();
+                        let mut segments: Vec<gpui::AnyElement> = Vec::new();
+                        for w in bounds.windows(2) {
+                            let (s, e) = (w[0], w[1]);
+                            if s >= e {
+                                continue;
+                            }
+                            let highlighted = sel_range
+                                .as_ref()
+                                .map(|r| s >= r.start && e <= r.end)
+                                .unwrap_or(false);
+                            let mut piece = self.text[s..e].to_string();
+                            if s == cursor {
+                                piece = format!("|{piece}");
+                            }
+                            if cursor == self.text.len() && e == self.text.len() {
+                                piece.push('|');
+                            }
+                            let el = div()
+                                .text_color(rgb(0xcdd6f4))
+                                .child(SharedString::from(piece));
+                            let el = if highlighted {
+                                el.bg(rgb(0x585b70))
+                            } else {
+                                el
+                            };
+                            segments.push(el.into_any_element());
+                        }
                         div()
-                            .text_color(rgb(0xcdd6f4))
-                            .child(SharedString::from(display.clone()))
+                            .flex()
+                            .flex_row()
+                            .children(segments)
                             .into_any_element()
                     })
                     .child(
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, cx| {
+                                view.update(cx, |v, _cx| {
+                                    v.input_bounds = Some(bounds);
+                                });
                                 window.handle_input(
                                     &focus_handle,
                                     ElementInputHandler::new(bounds, view),
@@ -390,7 +668,7 @@ impl Render for AppView {
                     .text_sm()
                     .text_color(rgb(0x7f849c))
                     .child(SharedString::from(format!(
-                        "ô nhập: {n_chars} ký tự, {} byte, cursor {cursor_chars} | {}",
+                        "ô nhập: {n_chars} ký tự, {} byte, cursor {cursor_chars}{sel_info} | {}",
                         self.text.len(),
                         self.last_key
                     ))),
@@ -477,13 +755,20 @@ impl Render for AppView {
                             .cursor_pointer()
                             .text_color(rgb(0xcdd6f4))
                             .on_click(cx.listener(|view, _, _, cx| {
-                                let bounds = Bounds::centered(None, size(px(320.0), px(200.0)), cx);
+                                let bounds = Bounds::new(
+                                    gpui::Point::new(px(200.0), px(120.0)),
+                                    size(px(320.0), px(200.0)),
+                                );
                                 cx.open_window(
                                     WindowOptions {
                                         window_bounds: Some(WindowBounds::Windowed(bounds)),
+                                        focus: false,
                                         ..Default::default()
                                     },
-                                    |_, cx| cx.new(|_| SecondView),
+                                    |window, cx| {
+                                        window.activate_window();
+                                        cx.new(|_| SecondView)
+                                    },
                                 )
                                 .detach_and_log_err(cx);
                                 view.status = "Đã bấm mở cửa sổ thứ hai".to_string();
@@ -536,10 +821,22 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
-            let bounds = Bounds::centered(None, size(px(640.0), px(680.0)), cx);
+            // Explicit origin instead of Bounds::centered: under Wine/XWayland
+            // with stacked monitors the centered placement can land on the
+            // secondary output (or be dropped as minimized by Wine).
+            let bounds = Bounds::new(
+                gpui::Point::new(px(120.0), px(60.0)),
+                size(px(640.0), px(680.0)),
+            );
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // Wine's GetWindowPlacement can report SW_SHOWMINIMIZED for a
+                    // fresh CW_USEDEFAULT window on multi-monitor virtual screens;
+                    // GPUI keeps that showCmd when focus=true, leaving the window
+                    // iconified under Mutter/Xephyr. focus=false makes GPUI write
+                    // SW_SHOWNOACTIVATE instead; we activate explicitly below.
+                    focus: false,
                     ..Default::default()
                 },
                 |window, cx| {
@@ -547,14 +844,18 @@ fn main() {
                         count: 0,
                         text: String::new(),
                         cursor: 0,
+                        selection_anchor: None,
+                        input_bounds: None,
                         focus_handle: cx.focus_handle(),
                         scroll_handle: ScrollHandle::new(),
                         status: "chưa làm gì — hãy thử từng nút".to_string(),
                         last_key: String::new(),
+                        did_activate: false,
                         pending_prompt: None,
                     });
                     let fh = view.read(cx).focus_handle.clone();
                     window.focus(&fh, cx);
+                    window.activate_window();
                     view
                 },
             )
