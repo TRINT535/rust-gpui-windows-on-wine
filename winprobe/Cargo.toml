@@ -1,0 +1,20 @@
+# Standalone diagnostic probe: snapshots top-level window state
+# (visibility / iconic / placement) for every window in the desktop.
+# Used to introspect GPUI windows from inside Wine (see ../docs/FINDINGS.md).
+[workspace]
+
+[package]
+name = "winprobe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+debug = 1

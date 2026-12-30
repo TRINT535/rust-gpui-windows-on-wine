@@ -5234,10 +5234,10 @@ index 6ecd575..5fdc079 100644
  
  HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_device *device,
 diff --git a/dlls/dxgi/factory.c b/dlls/dxgi/factory.c
-index c6bb47f..2ea862c 100644
+index c6bb47f..aeaed04 100644
 --- a/dlls/dxgi/factory.c
 +++ b/dlls/dxgi/factory.c
-@@ -387,13 +387,750 @@ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFa
+@@ -387,13 +387,765 @@ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFa
      FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
  }
  
@@ -5392,14 +5392,29 @@ index c6bb47f..2ea862c 100644
 +            HDC comp_dc = (HDC)GetPropW(hwnd, L"__wine_dcomp_comp_dc");
 +            LPARAM dims = (LPARAM)GetPropW(hwnd, L"__wine_dcomp_comp_size");
 +
-+            BeginPaint(hwnd, &ps);
++            /* Forward WM_PAINT to the original wndproc FIRST (mirroring
++             * dcomp_target_wndproc): applications such as GPUI draw their
++             * client area from WM_PAINT, and swallowing it here starves
++             * them of their first frame (the window stays black until an
++             * unrelated forced redraw).  The app's own paint may present
++             * new composition content as a side effect; re-blitting the
++             * composition buffer afterwards (when one exists) keeps it on
++             * top, exactly as the full-mode target proc does. */
++            if (orig)
++                CallWindowProcW(orig, hwnd, msg, wparam, lparam);
++            else
++                DefWindowProcW(hwnd, msg, wparam, lparam);
++
++            /* Re-blit via GetDC, not BeginPaint: the original proc may
++             * already have validated the update region with EndPaint, in
++             * which case a second BeginPaint returns an empty clip. */
 +            if (comp_dc && dims)
++                dcomp_reblit_comp_buffer(hwnd, "popup-paint");
++            else
 +            {
-+                unsigned int w = LOWORD(dims);
-+                unsigned int h = HIWORD(dims);
-+                BitBlt(ps.hdc, 0, 0, w, h, comp_dc, 0, 0, SRCCOPY);
++                BeginPaint(hwnd, &ps);
++                EndPaint(hwnd, &ps);
 +            }
-+            EndPaint(hwnd, &ps);
 +            ValidateRect(hwnd, NULL);
 +            return 0;
 +        }
@@ -6148,7 +6163,7 @@ index 5638a8b..0e66190 100644
  
      wined3d_mutex_lock();
 diff --git a/dlls/dxgi/swapchain.c b/dlls/dxgi/swapchain.c
-index 283c18d..779624b 100644
+index 283c18d..fc68b38 100644
 --- a/dlls/dxgi/swapchain.c
 +++ b/dlls/dxgi/swapchain.c
 @@ -256,11 +256,55 @@ static ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
@@ -6223,7 +6238,47 @@ index 283c18d..779624b 100644
      return hr;
  }
  
-@@ -672,7 +724,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
+@@ -572,8 +624,19 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
+     if (!(wined3d_desc.flags & WINED3D_SWAPCHAIN_FRAME_LATENCY_WAITABLE_OBJECT)
+             != !(flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
+     {
+-        wined3d_mutex_unlock();
+-        return E_INVALIDARG;
++        /* WINED3D_SWAPCHAIN_PREMULTIPLIED_ALPHA shares the latency bit's
++         * value (see wined3d.h): a premultiplied-alpha swapchain carries the
++         * bit in its wined3d desc even when the app never requested a
++         * waitable object, which must not fail the resize. */
++        BOOL latency_explained_by_alpha =
++                (wined3d_desc.flags & WINED3D_SWAPCHAIN_FRAME_LATENCY_WAITABLE_OBJECT)
++                && !(flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
++                && swapchain->alpha_mode == DXGI_ALPHA_MODE_PREMULTIPLIED;
++        if (!latency_explained_by_alpha)
++        {
++            wined3d_mutex_unlock();
++            return E_INVALIDARG;
++        }
+     }
+     for (i = 0; i < wined3d_desc.backbuffer_count; ++i)
+     {
+@@ -588,7 +651,16 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
+     }
+     if (format != DXGI_FORMAT_UNKNOWN)
+         wined3d_desc.backbuffer_format = wined3dformat_from_dxgi_format(format);
+-    wined3d_desc.flags = wined3d_swapchain_flags_from_dxgi(flags);
++    /* Preserve the composition present-state bits set by the dcomp bind
++     * setters (prefer-GL / force-GDI / premultiplied-alpha) across the
++     * resize: they are not part of the DXGI flags an app passes here
++     * (typically 0), and dropping them silently reroutes later presents
++     * to the GDI path, which for popup-mode targets never reaches the
++     * screen (black window). */
++    wined3d_desc.flags = wined3d_swapchain_flags_from_dxgi(flags)
++            | (wined3d_desc.flags & (WINED3D_SWAPCHAIN_PREFER_GL_PRESENT
++                    | WINED3D_SWAPCHAIN_FORCE_GDI_PRESENT
++                    | WINED3D_SWAPCHAIN_PREMULTIPLIED_ALPHA));
+     hr = wined3d_swapchain_resize_buffers(swapchain->wined3d_swapchain, buffer_count, width, height,
+             wined3d_desc.backbuffer_format, wined3d_desc.multisample_type,
+             wined3d_desc.multisample_quality, wined3d_desc.flags);
+@@ -672,7 +744,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
      wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
      wined3d_mutex_unlock();
  
@@ -6232,7 +6287,7 @@ index 283c18d..779624b 100644
  
      desc->Width = wined3d_desc.backbuffer_width;
      desc->Height = wined3d_desc.backbuffer_height;
-@@ -684,7 +736,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
+@@ -684,7 +756,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
      desc->BufferCount = wined3d_desc.backbuffer_count;
      desc->Scaling = DXGI_SCALING_STRETCH;
      desc->SwapEffect = dxgi_swap_effect_from_wined3d(wined3d_desc.swap_effect);
@@ -6241,7 +6296,7 @@ index 283c18d..779624b 100644
      desc->Flags = dxgi_swapchain_flags_from_wined3d(wined3d_desc.flags);
  
      return S_OK;
-@@ -751,8 +803,17 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface
+@@ -751,8 +823,17 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface
      TRACE("iface %p, sync_interval %u, flags %#x, present_parameters %p.\n",
              iface, sync_interval, flags, present_parameters);
  
@@ -8521,22 +8576,29 @@ index 96c89d0..84f8c63 100644
  [
      object,
 diff --git a/include/wine/wined3d.h b/include/wine/wined3d.h
-index 17133ed..f39df83 100644
+index 17133ed..2a64be1 100644
 --- a/include/wine/wined3d.h
 +++ b/include/wine/wined3d.h
-@@ -923,6 +923,11 @@ enum wined3d_memory_segment_group
+@@ -923,6 +923,18 @@ enum wined3d_memory_segment_group
  #define WINED3D_SWAPCHAIN_REGISTER_TOPMOST_TIMER                0x00100000u
  /* Allow the swapchain flag, but not actual locking */
  #define WINED3D_SWAPCHAIN_ALLOW_MS_LOCKABLE_BACKBUFFER          0x00200000u
++/* giang17's original values were 0x00400000 (PREMULTIPLIED_ALPHA), 0x00800000
++ * (PREFER_GL_PRESENT) and 0x00200000 (FORCE_GDI_PRESENT, taken here by
++ * ALLOW_MS_LOCKABLE_BACKBUFFER). Both 0x00400000 and 0x00800000 collide with
++ * upstream FRAME_LATENCY_WAITABLE_OBJECT / REPORT_OCCLUSION below. The
++ * collisions are load-bearing for the dcomp present paths (renumbering
++ * PREMULTIPLIED off the latency bit left popup-mode windows black), so they
++ * are kept; the one place the collision must not leak is the
++ * ResizeBuffers flag-consistency check in dxgi, which special-cases
++ * premultiplied-alpha swapchains (see dlls/dxgi/swapchain.c). */
 +#define WINED3D_SWAPCHAIN_PREMULTIPLIED_ALPHA                   0x00400000u
 +#define WINED3D_SWAPCHAIN_PREFER_GL_PRESENT                     0x00800000u
-+/* NOTE: giang17's upstream value is 0x00200000u, taken here by Valve's
-+ * ALLOW_MS_LOCKABLE_BACKBUFFER hack — renumbered to the next free bit. */
 +#define WINED3D_SWAPCHAIN_FORCE_GDI_PRESENT                     0x01000000u
  #define WINED3D_SWAPCHAIN_FRAME_LATENCY_WAITABLE_OBJECT         0x00400000u
  #define WINED3D_SWAPCHAIN_REPORT_OCCLUSION                      0x00800000u
  
-@@ -2934,6 +2939,12 @@ HRESULT __cdecl wined3d_swapchain_set_gamma_ramp(const struct wined3d_swapchain
+@@ -2934,6 +2946,12 @@ HRESULT __cdecl wined3d_swapchain_set_gamma_ramp(const struct wined3d_swapchain
  HRESULT __cdecl wined3d_swapchain_set_max_frame_latency(struct wined3d_swapchain *swapchain, unsigned int latency);
  void __cdecl wined3d_swapchain_set_palette(struct wined3d_swapchain *swapchain, struct wined3d_palette *palette);
  void __cdecl wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWND window);
