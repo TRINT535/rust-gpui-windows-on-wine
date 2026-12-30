@@ -1,6 +1,7 @@
 #!/bin/bash
-# Create a fresh Wine prefix from a built tarball and install the
-# DirectManipulation stub required by GPUI.
+# Create a fresh Wine prefix from a built tarball, install the
+# DirectManipulation stub required by GPUI, and apply the Tahoma ->
+# DejaVu Sans substitution needed for Vietnamese glyph coverage.
 #
 # Usage: bash setup-prefix.sh <wine-install-dir> <prefix-dir> <dm-stub.dll>
 #   <wine-install-dir>  extraction root of wine-*-gpui-x86_64.tar.xz (contains usr/local)
@@ -30,6 +31,26 @@ SYSTEM32="$PREFIX_DIR/drive_c/windows/system32"
 mkdir -p "$SYSTEM32"
 cp "$DM_STUB" "$SYSTEM32/directmanipulation.dll"
 echo "Installed DirectManipulation stub -> $SYSTEM32/directmanipulation.dll"
+
+# Vietnamese glyph coverage: Wine's bundled tahoma.ttf (the font GPUI
+# falls back to for UI text) lacks the horn letters U+01B0/U+01B1 and
+# U+1EED/U+1ED9/U+1EDF, so Vietnamese text renders with boxed glyphs.
+# Substitute Tahoma with DejaVu Sans, which covers them, and copy the
+# Debian DejaVu/Noto fonts into the prefix when available.
+FONTS_DIR="$PREFIX_DIR/drive_c/windows/Fonts"
+mkdir -p "$FONTS_DIR"
+for f in /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
+         /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf \
+         /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf \
+         /usr/share/fonts/truetype/noto/NotoSans-Bold.ttf; do
+    if [ -f "$f" ]; then
+        cp "$f" "$FONTS_DIR/"
+    fi
+done
+"$WINE_BIN" reg add \
+    "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes" \
+    /v Tahoma /d "DejaVu Sans" /f \
+    || echo "WARNING: could not set Tahoma font substitution" >&2
 
 if [ -f "$SYSTEM32/icuuc.dll" ]; then
     echo "icuuc.dll present in prefix (built with ICU support)"

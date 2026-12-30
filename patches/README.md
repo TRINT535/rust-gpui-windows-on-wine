@@ -2,7 +2,7 @@
 
 `wine-11.22-gpui.patch` is the complete, tested delta between the
 **pristine WineHQ 11.22 release tarball** and the tree this repository
-builds and tests. It is a `git diff` against that baseline (44 files),
+builds and tests. It is a `git diff` against that baseline (45 files),
 so `scripts/build-wine.sh` can reproduce the build from pinned sources
 with one `patch -p1` (the script's default `captured` mode).
 
@@ -11,7 +11,7 @@ with one `patch -p1` (the script's default `captured` mode).
 An earlier version of this repository claimed the base was
 "WineHQ 11.22 + Wine-Staging". Verification against a pristine
 upstream tree showed the actual build tree differs from upstream in
-only those 44 files — none of them from Wine-Staging: the
+only those 45 files — none of them from Wine-Staging: the
 `.staging-applied` marker existed, but the Staging patchset was never
 effectively applied in the container (no staging fonts, no
 `programs/winecfg/staging.c`, upstream d3drm stubs intact, …). The
@@ -41,15 +41,19 @@ Manual merges that differ from a plain `patch` application:
   wined3d-level frame-latency waitable object, so the patch's
   dxgi-level event creation was not ported (present-side `SetEvent`
   kept, guarded).
-- **0005 (wined3d present): partial.** Headers/spec/cs/swapchain and
-  the device/stateblock/utils/directx hunks that applied are in.
-  `texture_vk.c` was deliberately reverted to upstream (Vulkan
-  raw-blit optimisation; this build uses the GL path and is compiled
-  `--without-vkd3d`). `context_gl.c` BO recycling is **not** ported:
-  `wined3d_context_gl_pop_free_bo` is a stub returning FALSE (callers
-  allocate fresh buffers, matching upstream behaviour), marked with a
-  port-note comment in the source. The remaining rejected hunks are
-  preserved under `rejected-0005/` for a future porting pass.
+- **0005 (wined3d present): ported**, including the hunks that
+  initially rejected: `texture_gl.c` blit-resolve rework, `adapter_gl.c`
+  pixel-format cleanup, `context_gl.c` BO free-list recycling
+  (`push_free_bo`/`pop_free_bo`, cleanup eviction sweep, retired-block
+  bound; adapted with an explicit `gl_info` local in `push_free_bo`)
+  and the d3d11 fence wiring in `dlls/d3d11/device.c`
+  (`Signal`/`Wait`/`CreateFence`/`OpenSharedFence` onto the existing
+  `d3d11_fence_*` implementations). The one deliberate omission is
+  `texture_vk.c`: the Vulkan raw-blit optimisation was reverted to
+  upstream because this build is compiled `--without-vkd3d` and uses
+  the GL path (the object compiles but the Vulkan backend stays
+  inactive: "Wine was built without Vulkan support"). One cosmetic
+  hunk (removing a TRACE in the allocator) was not ported.
 - **0006 (win32u/winex11):** applied with manual merges in
   `init.c` (dcomp-target offscreen skip, present guard), `bitblt.c`
   (black-flush suppression) and `mouse.c` (null-hwnd release fallback;
@@ -73,5 +77,5 @@ Manual merges that differ from a plain `patch` application:
 ## Layout
 
 - `wine-11.22-gpui.patch` — the captured series (apply with `patch -p1`).
-- `rejected-0005/` — hunks of layer 0005 that were not ported, kept by
-  path, plus the hand-merged 0006 `window.c` hunk 6 reject.
+- `rejected-0005/` — only the hand-merged 0006 `window.c` hunk 6
+  reject remains; all 0005 rejects have since been ported.

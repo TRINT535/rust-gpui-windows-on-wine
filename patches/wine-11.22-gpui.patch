@@ -54,6 +54,89 @@ index 6304e27..989e2cc 100644
  struct d3d_query *unsafe_impl_from_ID3D10Query(ID3D10Query *iface);
  struct d3d_query *unsafe_impl_from_ID3D11Asynchronous(ID3D11Asynchronous *iface);
  
+diff --git a/dlls/d3d11/device.c b/dlls/d3d11/device.c
+index e15a601..5908942 100644
+--- a/dlls/d3d11/device.c
++++ b/dlls/d3d11/device.c
+@@ -3108,17 +3108,43 @@ static void STDMETHODCALLTYPE d3d11_device_context_GetHardwareProtectionState(ID
+ static HRESULT STDMETHODCALLTYPE d3d11_device_context_Signal(ID3D11DeviceContext4 *iface,
+         ID3D11Fence *fence, UINT64 value)
+ {
+-    FIXME("iface %p, fence %p, value %I64x stub!\n", iface, fence, value);
++    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, fence %p, value %I64x.\n", iface, fence, value);
++
++    if (!fence)
++        return E_INVALIDARG;
++
++    if (context->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
++    {
++        FIXME("Signal is not implemented for deferred contexts.\n");
++        return E_NOTIMPL;
++    }
++
++    /* The fence timeline is CPU-side: flush pending GPU work first, then
++     * advance the completed value directly. */
++    wined3d_device_context_flush(context->wined3d_context);
++
++    return d3d11_fence_signal(fence, value);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_device_context_Wait(ID3D11DeviceContext4 *iface,
+         ID3D11Fence *fence, UINT64 value)
+ {
+-    FIXME("iface %p, fence %p, value %I64x stub!\n", iface, fence, value);
++    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+ 
+-    return E_NOTIMPL;
++    TRACE("iface %p, fence %p, value %I64x.\n", iface, fence, value);
++
++    if (!fence)
++        return E_INVALIDARG;
++
++    if (context->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
++    {
++        FIXME("Wait is not implemented for deferred contexts.\n");
++        return E_NOTIMPL;
++    }
++
++    return d3d11_fence_wait(fence, value);
+ }
+ 
+ static const struct ID3D11DeviceContext4Vtbl d3d11_device_context_vtbl =
+@@ -5441,18 +5467,26 @@ static void STDMETHODCALLTYPE d3d11_device_UnregisterDeviceRemoved(ID3D11Device5
+ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedFence(ID3D11Device5 *iface, HANDLE handle,
+         REFIID iid, void **fence)
+ {
+-    FIXME("iface %p, handle %p, iid %s, fence %p stub!\n", iface, handle, debugstr_guid(iid), fence);
++    TRACE("iface %p, handle %p, iid %s, fence %p.\n", iface, handle, debugstr_guid(iid), fence);
+ 
+-    return E_NOTIMPL;
++    if (!fence)
++        return E_INVALIDARG;
++
++    /* The opened fence keeps its creating device; sharing state is what
++     * matters for our in-process consumers. */
++    return d3d11_fence_open_shared(handle, iid, fence);
+ }
+ 
+ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateFence(ID3D11Device5 *iface, UINT64 initial_value,
+         D3D11_FENCE_FLAG flags, REFIID iid, void **fence)
+ {
+-    FIXME("iface %p, initial_value %I64x, flags %d, iid %s, fence %p stub!\n", iface, initial_value,
++    TRACE("iface %p, initial_value %I64x, flags %#x, iid %s, fence %p.\n", iface, initial_value,
+             flags, debugstr_guid(iid), fence);
+ 
+-    return E_NOTIMPL;
++    if (!fence)
++        return E_INVALIDARG;
++
++    return d3d11_fence_create(iface, initial_value, flags, iid, fence);
+ }
+ 
+ static const struct ID3D11Device5Vtbl d3d11_device_vtbl =
 diff --git a/dlls/dcomp/Makefile.in b/dlls/dcomp/Makefile.in
 index 3c14125..8927fca 100644
 --- a/dlls/dcomp/Makefile.in
@@ -6419,26 +6502,255 @@ index 9767700..8c14aa2 100644
      }
  
 diff --git a/dlls/wined3d/context_gl.c b/dlls/wined3d/context_gl.c
-index 04c0e44..6b14ffd 100644
+index 04c0e44..7814b1c 100644
 --- a/dlls/wined3d/context_gl.c
 +++ b/dlls/wined3d/context_gl.c
-@@ -2658,6 +2658,16 @@ static void wined3d_context_gl_destroy_allocator_block(struct wined3d_context_gl
+@@ -2579,6 +2579,45 @@ static void wined3d_context_gl_cleanup_resources(struct wined3d_context_gl *cont
+             *r = blocks[count];
+     }
+     device_gl->retired_block_count = count;
++
++    /* Clean up BO free list: delete BOs that have been idle for a while.
++     * Keep at most half the max capacity of completed (recyclable) BOs. */
++    {
++        SIZE_T free_count = device_gl->bo_free_list_count;
++        SIZE_T completed = 0, j = 0;
++
++        for (j = 0; j < free_count; ++j)
++        {
++            if (device_gl->bo_free_list[j].fence_id <= id)
++                ++completed;
++        }
++
++        if (completed > WINED3D_BO_FREE_LIST_MAX / 2)
++        {
++            const struct wined3d_gl_info *gl_info = context_gl->gl_info;
++            SIZE_T to_evict = completed - WINED3D_BO_FREE_LIST_MAX / 2;
++            SIZE_T evicted = 0;
++
++            j = 0;
++            while (j < device_gl->bo_free_list_count && evicted < to_evict)
++            {
++                struct wined3d_retired_bo_gl *r = &device_gl->bo_free_list[j];
++
++                if (r->fence_id <= id)
++                {
++                    GL_EXTCALL(glDeleteBuffers(1, &r->id));
++                    if (j != device_gl->bo_free_list_count - 1)
++                        *r = device_gl->bo_free_list[device_gl->bo_free_list_count - 1];
++                    --device_gl->bo_free_list_count;
++                    ++evicted;
++                }
++                else
++                {
++                    ++j;
++                }
++            }
++        }
++    }
+ }
+ 
+ void wined3d_context_gl_wait_command_fence(struct wined3d_context_gl *context_gl, uint64_t id)
+@@ -2645,6 +2684,33 @@ static void wined3d_context_gl_destroy_allocator_block(struct wined3d_context_gl
+         return;
+     }
+ 
++    /* Bound retired_blocks[] to prevent unbounded RSS growth when the fence
++     * gap widens (issue 46). Each retired block pins its 64 MiB allocator
++     * chunk; without a cap, 32k+ entries can accumulate during fence stalls. */
++    if (device_gl->retired_block_count >= WINED3D_RETIRED_BLOCKS_MAX)
++    {
++        SIZE_T i;
++        uint64_t oldest;
++
++        /* Try non-blocking drain first. */
++        wined3d_context_gl_cleanup_resources(context_gl);
++
++        if (device_gl->retired_block_count >= WINED3D_RETIRED_BLOCKS_MAX)
++        {
++            /* Submit any pending fence so all retired blocks' fences are
++             * in flight, then block-wait for the oldest pending fence. */
++            wined3d_context_gl_submit_command_fence(context_gl);
++
++            oldest = ~(uint64_t)0;
++            for (i = 0; i < device_gl->retired_block_count; ++i)
++            {
++                if (device_gl->retired_blocks[i].fence_id < oldest)
++                    oldest = device_gl->retired_blocks[i].fence_id;
++            }
++            wined3d_context_gl_wait_command_fence(context_gl, oldest);
++        }
++    }
++
+     if (!wined3d_array_reserve((void **)&device_gl->retired_blocks,
+             &device_gl->retired_blocks_size, device_gl->retired_block_count + 1,
+             sizeof(*device_gl->retired_blocks)))
+@@ -2658,6 +2724,104 @@ static void wined3d_context_gl_destroy_allocator_block(struct wined3d_context_gl
      r->fence_id = fence_id;
  }
  
-+/* Port-note (rust-gpui-windows-on-wine): the giang17 BO free-list recycling
-+ * optimisation is not ported to this base yet. Returning FALSE makes callers
-+ * fall back to allocating a fresh buffer, which matches upstream behaviour. */
++/* Push a non-suballocated BO to the device free list for later recycling.
++ * The BO must already be unmapped. Returns TRUE if recycled, FALSE if the
++ * free list is full and the caller should glDeleteBuffers instead. */
++BOOL wined3d_context_gl_push_free_bo(struct wined3d_context_gl *context_gl,
++        const struct wined3d_bo_gl *bo)
++{
++    struct wined3d_device_gl *device_gl = wined3d_device_gl(context_gl->c.device);
++    const struct wined3d_gl_info *gl_info = context_gl->gl_info;
++    struct wined3d_retired_bo_gl *r;
++
++    if (device_gl->bo_free_list_count >= WINED3D_BO_FREE_LIST_MAX)
++    {
++        /* Free list full - evict oldest entry to make room. */
++        r = &device_gl->bo_free_list[0];
++        TRACE("Evicting GL buffer %u (size %Iu) from free list.\n", r->id, r->size);
++        GL_EXTCALL(glDeleteBuffers(1, &r->id));
++        if (device_gl->bo_free_list_count > 1)
++            *r = device_gl->bo_free_list[device_gl->bo_free_list_count - 1];
++        --device_gl->bo_free_list_count;
++    }
++
++    if (!wined3d_array_reserve((void **)&device_gl->bo_free_list,
++            &device_gl->bo_free_list_size, device_gl->bo_free_list_count + 1,
++            sizeof(*device_gl->bo_free_list)))
++    {
++        ERR("Failed to grow BO free list.\n");
++        return FALSE;
++    }
++
++    r = &device_gl->bo_free_list[device_gl->bo_free_list_count++];
++    r->id = bo->id;
++    r->size = bo->size;
++    r->binding = bo->binding;
++    r->usage = bo->usage;
++    r->flags = bo->flags;
++    r->coherent = bo->b.coherent;
++    r->fence_id = bo->command_fence_id;
++
++    TRACE("Pushed GL buffer %u (size %Iu, binding %#x) to free list (%Iu entries).\n",
++            bo->id, bo->size, bo->binding, device_gl->bo_free_list_count);
++    return TRUE;
++}
++
++/* Try to pop a matching BO from the device free list. The BO must have
++ * completed its fence (GPU done), and match binding and flags exactly.
++ * Size must be >= requested and <= 2x requested to limit waste. */
 +BOOL wined3d_context_gl_pop_free_bo(struct wined3d_context_gl *context_gl,
 +        GLsizeiptr size, GLenum binding, GLenum usage, bool coherent, GLbitfield flags,
 +        struct wined3d_bo_gl *bo)
 +{
++    struct wined3d_device_gl *device_gl = wined3d_device_gl(context_gl->c.device);
++    struct wined3d_retired_bo_gl *r;
++    SIZE_T i;
++
++    for (i = 0; i < device_gl->bo_free_list_count; ++i)
++    {
++        r = &device_gl->bo_free_list[i];
++
++        if (r->fence_id > device_gl->completed_fence_id)
++            continue;
++        if (r->binding != binding || r->flags != flags)
++            continue;
++        /* Also match usage and coherency: a recycled BO with different usage
++         * or coherency than requested would otherwise be handed back with the
++         * retired attributes, causing subtle stale-data / sync issues. */
++        if (r->usage != usage || r->coherent != coherent)
++            continue;
++        if (r->size < size || r->size / 2 > size)
++            continue;
++
++        bo->id = r->id;
++        bo->memory = NULL;
++        bo->size = r->size;
++        bo->binding = r->binding;
++        bo->usage = usage;
++        bo->flags = r->flags;
++        bo->b.coherent = coherent;
++        list_init(&bo->b.users);
++        bo->command_fence_id = 0;
++        bo->b.buffer_offset = 0;
++        bo->b.memory_offset = 0;
++        bo->b.map_ptr = NULL;
++        bo->b.client_map_count = 0;
++        bo->b.refcount = 1;
++
++        TRACE("Recycled GL buffer %u (size %Iu) from free list for request size %Iu.\n",
++                bo->id, bo->size, size);
++
++        if (i != device_gl->bo_free_list_count - 1)
++            *r = device_gl->bo_free_list[device_gl->bo_free_list_count - 1];
++        --device_gl->bo_free_list_count;
++
++        return TRUE;
++    }
++
 +    return FALSE;
 +}
 +
  /* We always have buffer storage here. */
  GLuint wined3d_context_gl_allocate_vram_chunk_buffer(struct wined3d_context_gl *context_gl,
          unsigned int pool, size_t size)
+@@ -2765,23 +2929,32 @@ static void *wined3d_bo_gl_map(struct wined3d_bo_gl *bo, struct wined3d_context_
+ 
+     if ((flags & WINED3D_MAP_DISCARD) && bo->command_fence_id > device_gl->completed_fence_id)
+     {
+-        if (wined3d_device_gl_create_bo(device_gl, context_gl, bo->size,
++        /* Try to get a recycled BO from the free list first. */
++        if (wined3d_context_gl_pop_free_bo(context_gl, bo->size,
++                bo->binding, bo->usage, bo->b.coherent, bo->flags, &tmp))
++        {
++        }
++        else if (!wined3d_device_gl_create_bo(device_gl, context_gl, bo->size,
+                 bo->binding, bo->usage, bo->b.coherent, bo->flags, &tmp))
+         {
+-            LIST_FOR_EACH_ENTRY(bo_user, &bo->b.users, struct wined3d_bo_user, entry)
+-                bo_user->valid = false;
+-            list_init(&bo->b.users);
++            ERR("Failed to create new buffer object.\n");
++            goto wait;
++        }
+ 
+-            wined3d_context_gl_destroy_bo(context_gl, bo);
+-            *bo = tmp;
+-            list_init(&bo->b.users);
++        LIST_FOR_EACH_ENTRY(bo_user, &bo->b.users, struct wined3d_bo_user, entry)
++            bo_user->valid = false;
++        list_init(&bo->b.users);
+ 
+-            goto map;
+-        }
++        /* destroy_bo unmaps before recycling via push_free_bo internally. */
++        wined3d_context_gl_destroy_bo(context_gl, bo);
++        *bo = tmp;
++        list_init(&bo->b.users);
+ 
+-        ERR("Failed to create new buffer object.\n");
++        goto map;
+     }
+ 
++wait:
++
+     if (context_gl->c.d3d_info->fences)
+     {
+         if (bo->command_fence_id == device_gl->current_fence_id)
+@@ -3088,10 +3261,13 @@ void wined3d_context_gl_destroy_bo(struct wined3d_context_gl *context_gl, struct
+         adapter_adjust_mapped_memory(context_gl->c.device->adapter, -bo->size);
+     }
+ 
+-    TRACE("Destroying GL buffer %u.\n", bo->id);
+-
+-    GL_EXTCALL(glDeleteBuffers(1, &bo->id));
+-    checkGLcall("buffer object destruction");
++    /* Try to recycle the GL buffer instead of deleting it. */
++    if (!wined3d_context_gl_push_free_bo(context_gl, bo))
++    {
++        TRACE("Destroying GL buffer %u.\n", bo->id);
++        GL_EXTCALL(glDeleteBuffers(1, &bo->id));
++        checkGLcall("buffer object destruction");
++    }
+     bo->id = 0;
+ }
+ 
 diff --git a/dlls/wined3d/cs.c b/dlls/wined3d/cs.c
 index 7374560..e7f1400 100644
 --- a/dlls/wined3d/cs.c
@@ -7445,7 +7757,7 @@ index f797f67..77d9471 100644
  }
  
 diff --git a/dlls/wined3d/wined3d_private.h b/dlls/wined3d/wined3d_private.h
-index dcce9a3..6f39c3e 100644
+index dcce9a3..3c48929 100644
 --- a/dlls/wined3d/wined3d_private.h
 +++ b/dlls/wined3d/wined3d_private.h
 @@ -52,6 +52,40 @@
@@ -7537,14 +7849,6 @@ index dcce9a3..6f39c3e 100644
  };
  
  void wined3d_swapchain_activate(struct wined3d_swapchain *swapchain, BOOL activate);
-@@ -4556,6 +4624,7 @@ extern enum wined3d_format_id pixelformat_for_depth(DWORD depth);
- #define WINED3D_FORMAT_ATTR_PLANAR                  0x00001000
- #define WINED3D_FORMAT_ATTR_SHADOW                  0x00002000
- #define WINED3D_FORMAT_ATTR_UNSIGNED                0x00004000
-+#define WINED3D_FORMAT_ATTR_UNSIGNED                0x00004000
- 
- /* Pixel format capabilities */
- #define WINED3D_FORMAT_CAP_POSTPIXELSHADER_BLENDING     0x00000001
 diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
 index 1f91040..c221f53 100644
 --- a/dlls/winex11.drv/bitblt.c
