@@ -7,56 +7,26 @@ This is a community experiment report and toolkit. It is **not affiliated
 with** Zed Industries (GPUI), WineHQ, Valve, or the authors of the patches
 listed in [NOTICE.md](NOTICE.md).
 
+**Languages:** [English](#tl-dr) · [Tiếng Việt](#tiếng-việt)
+
 ## TL;DR
 
 - A GPUI 0.3.0 Windows window **renders, accepts mouse/keyboard input and
   opens native dialogs under Wine** — but only on a Wine build that has three
   missing pieces implemented (see [docs/FINDINGS.md](docs/FINDINGS.md)):
-  DirectComposition, `IDWriteFontSet::GetMatchingFonts`, and a working
-  DirectManipulation manager.
+  DirectComposition, `IDWriteFontSet::GetMatchingFonts`, and a
+  DirectManipulation implementation GPUI can initialise (a no-op stub
+  suffices for GPUI 0.3.0; touchpad gestures remain unsupported).
 - Stock Wine (WineHQ + Staging, e.g. Kron4ek builds) and stock Valve/Proton
   Wine fail at renderer/font initialisation. Verified by running and by
   reading the sources.
 - The patch series by giang17 (created for JUCE 8 plugin GUIs) implements
-  exactly those pieces. Porting it to current WineHQ is the
-  goal of this repository: build from source, test after every patch layer.
+  exactly those pieces. This repository ports it to pristine WineHQ 11.22
+  as a captured patch series (`patches/wine-11.22-gpui.patch`), built from
+  pinned sources and tested after every layer.
 - This repository contains our own glue code (a DirectManipulation stub DLL,
   a clipboard probe, an `fxc` shim) and build recipes. It does **not**
   redistribute anyone else's Wine binaries.
-
-## Repository layout
-
-```
-Containerfile          build environment (Debian trixie + Wine build deps)
-scripts/
-  build-wine.sh        build Wine from pinned sources inside the container
-  setup-prefix.sh      init a prefix, install the DirectManipulation stub
-  run-and-verify.sh    launch the example on Xvfb and capture a screenshot
-patches/               captured patch series vs pristine WineHQ 11.22
-                       (hand-merged giang17 layers; see patches/README.md)
-dm-stub/               no-op directmanipulation.dll (Rust cdylib)
-clip-test/             minimal Win32 clipboard probe (NULL vs HWND variants)
-fxc-helper/            fxc.exe replacement running under Wine (D3DCompileFromFile)
-gpui-spike/            minimal GPUI app used as the verification fixture
-docs/FINDINGS.md       full findings: blockers, dead ends, test matrix
-NOTICE.md              attribution for every upstream project we rely on
-```
-
-## Status
-
-| Piece | State |
-|---|---|
-| GPUI example on Linux (native) | Works (verified 2026-12-29) |
-| GPUI Windows cross-build from Linux | Works, incl. release via precompiled shaders (`GPUI_SHADERS_DIR`) |
-| Windows shaders (`fxc-helper/`) | Generated via Wine's d3dcompiler shim; **not verified on real Windows** — use a real `fxc.exe` (e.g. a Windows CI runner) for shipped releases |
-| GPUI on stock Wine (Kron4ek Staging 11.22) | Fails: DirectComposition / DirectManipulation / `GetMatchingFonts` stubs |
-| GPUI on patched Wine (soda-d2d1 runner) | Works for window/text/mouse/scroll/dialogs; see matrix in FINDINGS |
-| Self-built Wine from pinned sources | Works: upstream WineHQ 11.22 + the captured giang17 series (`patches/`), including the Wayland driver — GPUI runs directly on a Wayland session with no virtual desktop. Vietnamese glyphs need the `Tahoma = DejaVu Sans` substitution from `setup-prefix.sh`; Vietnamese IME still drops characters (see FINDINGS) |
-| Vietnamese IME (UniKey) under Wine | Fails (characters dropped) — Wine IME limitation |
-| Clipboard with apps outside Wine | Fails both directions on the soda runner; on the self-built Wine both directions work in isolation tests (see FINDINGS) |
-
-Known provisional pieces and validation limits are listed in
-[docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## Trying the example
 
@@ -72,9 +42,55 @@ cargo run --manifest-path gpui-spike/Cargo.toml
 
 To run the Windows build under Wine, use a Wine with the patches applied
 (see `scripts/build-wine.sh`), install `dm-stub` into the prefix with
-`scripts/setup-prefix.sh`, then launch the executable.
+`scripts/setup-prefix.sh`, then launch the executable. On a Wayland
+session the build's Wayland driver is used when `DISPLAY` is unset —
+no virtual desktop needed:
+
+```bash
+env -u DISPLAY WINEPREFIX=<prefix> \
+  WINEDLLOVERRIDES="directmanipulation=n,mscoree,mshtml=" RUST_LOG=info \
+  <wine-install>/usr/local/bin/wine <path-to-gpui-spike.exe>
+```
+
+With `DISPLAY` set, Wine falls back to the X11 driver instead.
 `scripts/run-and-verify.sh` automates a headless launch plus screenshot
 under Xvfb.
+
+## Status
+
+| Piece | State |
+|---|---|
+| GPUI example on Linux (native) | Works (verified 2026-12-29) |
+| GPUI Windows cross-build from Linux | Works, incl. release via precompiled shaders (`GPUI_SHADERS_DIR`) |
+| Windows shaders (`fxc-helper/`) | Generated via Wine's d3dcompiler shim; **not verified on real Windows** — use a real `fxc.exe` (e.g. a Windows CI runner) for shipped releases |
+| GPUI on stock Wine (Kron4ek Staging 11.22) | Fails: DirectComposition / DirectManipulation / `GetMatchingFonts` stubs |
+| GPUI on patched Wine (soda-d2d1 reference runner) | Works for window/text/mouse/scroll/dialogs; see matrix in FINDINGS |
+| Self-built Wine from pinned sources | Works: upstream WineHQ 11.22 + the captured giang17 series (`patches/`), including the Wayland driver — GPUI runs directly on a Wayland session with no virtual desktop. Vietnamese glyphs need the `Tahoma = DejaVu Sans` substitution from `setup-prefix.sh`; Vietnamese IME still drops characters (see FINDINGS) |
+| Vietnamese IME (UniKey) under Wine | Fails (characters dropped) — Wine IME limitation |
+| Clipboard with apps outside Wine | Fails both directions on the soda runner; on the self-built Wine both directions work in isolation tests (see FINDINGS) |
+
+Known provisional pieces and validation limits are listed in
+[docs/FINDINGS.md](docs/FINDINGS.md).
+
+## Repository layout
+
+```
+Containerfile          build environment (Debian trixie + Wine build deps)
+scripts/
+  build-wine.sh        build Wine from pinned sources inside the container
+  setup-prefix.sh      init a prefix, install the DirectManipulation stub
+  run-and-verify.sh    launch the example on Xvfb and capture a screenshot
+patches/               captured patch series vs pristine WineHQ 11.22
+                       (hand-merged giang17 layers; see patches/README.md)
+dm-stub/               no-op directmanipulation.dll (Rust cdylib)
+clip-test/             minimal Win32 clipboard probe (NULL vs HWND variants)
+fxc-helper/            fxc.exe replacement running under Wine (D3DCompileFromFile)
+gpui-spike/            minimal GPUI app used as the verification fixture
+winprobe/              diagnostic snapshot of top-level window state
+                       (visibility / iconic / placement / cloak)
+docs/FINDINGS.md       full findings: blockers, dead ends, test matrix
+NOTICE.md              attribution for every upstream project we rely on
+```
 
 ## Licence
 
