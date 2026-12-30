@@ -199,7 +199,7 @@ Built inside a rootless Podman container (`Containerfile`,
 `scripts/build-wine.sh`), x86_64-only, `--disable-tests --without-vkd3d
 --without-wayland`, MinGW-w64 PE toolchain. Published artefact:
 `wine-11.22-gpui-x86_64.tar.xz`, SHA-256
-`2391565cce357f1bd6485663bd16f657725ad0cfbf47245664da00eedda3623c`
+`f8c23de592ce8fb31b59ed37cec2e0359760ab1d61c670710978a87ad1499d1d`
 (found in `out/SHA256SUMS` next to `BUILDINFO.txt` with the exact pins;
 `staging=not-applied` — see the correction subsection below).
 
@@ -275,6 +275,19 @@ Staging patches). Consequences:
   repackaging after re-merging 0006 `window.c` produced a tarball
   whose PE DLLs and `winex11.so` all hash-match the staging install
   dir, and the GPUI example renders under Xvfb on it (smoke-tested).
+- Follow-up fix (same day): giang17's swapchain flag values collide
+  with upstream (`PREMULTIPLIED_ALPHA` = `FRAME_LATENCY_WAITABLE_OBJECT`
+  = 0x00400000; `PREFER_GL_PRESENT` = `REPORT_OCCLUSION` = 0x00800000).
+  The premultiplied collision made every `ResizeBuffers` on a
+  composition swapchain fail, which GPUI handled as device loss —
+  freezing the main window after any second window was created. The
+  captured series now keeps giang17's values (the dcomp present paths
+  depend on them) but normalises the dxgi resize check for
+  premultiplied-alpha swapchains and preserves composition bits across
+  resizes; the popup-mode wndproc also forwards `WM_PAINT` now. See
+  the manual-test notes for the full story. A `winprobe/` diagnostic
+  tool (top-level window visibility/iconic/placement/cloak snapshot)
+  was added for this investigation.
 
 ### Manual test on the self-built Wine (Wayland desktop, virtual desktop)
 
@@ -308,18 +321,28 @@ Xvfb/Xephyr:
   click-to-position via measured glyph positions, typing over a
   selection replaces it. All verified under Xephyr (see the self-built
   matrix below).
-- **Mouse-wheel scrolling breaks after the second window opens**
-  (reproduced deterministically under Xephyr both directly and inside
-  the virtual desktop): scrolling works and repaints before the second
-  window exists; after it is created, wheel events no longer scroll
-  the main window's list even after clicking the main window to
-  re-focus it, while other state changes on the main window (button
-  clicks, status text) still repaint correctly. This localises the
-  fault to GPUI's wheel/focus routing after a second window is
-  activated, not to Wine's present path. A minor related artifact:
-  after a scroll, the partially-clipped row at the top of the list
-  repaints garbled (GPUI partial-damage redraw), worst on the first
-  frame after scroll starts.
+- **Main window froze after the second window was opened/closed**
+  (root-caused and fixed): creating a second GPUI window made
+  `ResizeBuffers` fail with `E_INVALIDARG` for every premultiplied-alpha
+  composition swapchain, because giang17's
+  `WINED3D_SWAPCHAIN_PREMULTIPLIED_ALPHA` (0x00400000) collides with
+  upstream `WINED3D_SWAPCHAIN_FRAME_LATENCY_WAITABLE_OBJECT` (same bit),
+  so the desc carried the latency bit while GPUI resized with flags=0.
+  GPUI treated the failure as device loss and recreated the shared
+  device, after which the main window's surface was bound to the dead
+  device: input still processed, but no new frame ever presented until
+  a resize recreated the surface. Fixes: the dxgi `ResizeBuffers`
+  flag-consistency check now accepts the mismatch when it is explained
+  by premultiplied alpha, composition present-state bits are preserved
+  across resizes, and the dcomp popup-mode wndproc now forwards
+  `WM_PAINT` to the original proc before re-blitting (it previously
+  swallowed the first-frame paint that GPUI needs in order to draw a
+  popup-mode window at all). Verified: zero resize errors on window
+  creation, second window renders immediately, main window stays
+  responsive and scrollable through repeated open/close cycles.
+  A minor unrelated artifact remains: after a scroll, the
+  partially-clipped row at the top of the list repaints garbled (GPUI
+  partial-damage redraw), worst on the first frame after scroll starts.
 - The soda-runner instance left idle on the desktop eventually hung;
   the self-built instance did not show this during the session.
   Log check afterwards: the soda GPUI log shows a clean startup
@@ -345,7 +368,7 @@ vs the soda-runner matrix above are the point of this table.
 | Vietnamese IME (UniKey) | Not tested here | No IME under Xephyr; desktop manual result above (drops chars) stands |
 | Backspace/Delete/Home/End, arrows | Pass | incl. Home+Shift+End+Backspace clear-all |
 | Shift+arrows selection, Ctrl+arrows word jump, Ctrl+Shift+arrows, click-to-position, type-over-selection | Pass | Selection highlighted and reported (`sel a..b` in stats); click placed cursor at measured glyph boundary |
-| Mouse-wheel scrolling | Pass before second window; **fails after** | See manual-test note: wheel stops reaching the main list once a second window has been activated (GPUI routing, not Wine present); partial-row repaint artifact on first scroll frame |
+| Mouse-wheel scrolling | Pass | Verified before, while, and after second-window open/close cycles (the earlier failure was the flag-bit collision described in the manual-test note); partial-row repaint artifact on first scroll frame remains |
 | Clipboard in-app | Pass | |
 | Clipboard Wine ↔ outside | **Pass both directions** | GPUI Copy → `xclip -o` exact string; external `xclip` set → GPUI Paste; cache sequence (own copy → external change → Paste) reads fresh content — the soda outbound breakage and inbound staleness are both absent |
 | File dialog open / select / cancel | Pass all three | Select via typed `Z:\...` path in the filename field; cancel via Esc; forward slashes are rejected by the common dialog's filename validation (use backslashes) |
