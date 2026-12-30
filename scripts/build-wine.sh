@@ -114,7 +114,7 @@ tar -cJf "$OUT_DIR/$PACKAGE" -C "$STAGING_DIR" .
     {
         echo "wine_version=$WINE_VERSION"
         echo "staging_tag=v$WINE_VERSION"
-        echo "patch_layers=$PATCH_LAYERS"
+        echo "patch_layers=${GPUI_PATCH_LAYERS_APPLIED:-$PATCH_LAYERS}"
         echo "soda_commit=$SODA_COMMIT"
         echo "configure_flags=--enable-archs=x86_64 --disable-tests --without-vkd3d --without-wayland"
         echo "cflags=-O2 -march=x86-64 -msse3"
