@@ -196,7 +196,7 @@ Built inside a rootless Podman container (`Containerfile`,
 `scripts/build-wine.sh`), x86_64-only, `--disable-tests --without-vkd3d
 --without-wayland`, MinGW-w64 PE toolchain. Published artefact:
 `wine-11.22-gpui-x86_64.tar.xz`, SHA-256
-`39270108e0e5825835ac8f1a7c188ef0c6fd32fce7ec9cc1d1df32066aca67d6`
+`2391565cce357f1bd6485663bd16f657725ad0cfbf47245664da00eedda3623c`
 (found in `out/SHA256SUMS` next to `BUILDINFO.txt` with the exact pins;
 `staging=not-applied` — see the correction subsection below).
 
@@ -208,7 +208,7 @@ Porting was incremental, testing the GPUI example after every layer:
 | + 0003 (dwrite) | Applied cleanly. Fonts resolve; window renders with `GPUI_DISABLE_DIRECT_COMPOSITION=1` |
 | + 0002 (DirectComposition) | Manual merge: `device.c` implementation spliced from the reject file (its main hunk no longer matches 11.22 stubs); `dcomp.idl` needed deduplication — upstream 11.22 already defines 15 of the interfaces the patch adds, byte-identical; only `IDCompositionDevice4/5`, `IDCompositionTexture`, `IDCompositionDynamicTexture` are genuinely new |
 | + 0004 (dxgi/d3d11 composition) | Two hunks in `dlls/dxgi/swapchain.c` merged by hand. Upstream 11.22 already has a wined3d-level frame-latency waitable object, so the patch's dxgi-level event creation was *not* ported (present-side `SetEvent` kept, guarded) |
-| + 0005 (wined3d present) | **Partial.** Headers/spec/cs/swapchain/device/directx/stateblock/utils applied (some by hand). Deliberately skipped: `texture_vk.c` reverted to pre-patch state (Vulkan blit optimisation, unused on the GL path); `context_gl.c` BO-recycling not ported — `wined3d_context_gl_pop_free_bo` is a stub returning FALSE so callers allocate fresh buffers as upstream does. Remaining reject files (`adapter_gl.c`, `texture_gl.c`, `d3d11/device.c`, rest of `context_gl.c`) are optimisation/refinement hunks to port later |
+| + 0005 (wined3d present) | **Ported** (initially partial; the rejected hunks were ported in a follow-up pass: `texture_gl.c` blit-resolve rework, `adapter_gl.c` pixel-format cleanup, `context_gl.c` BO free-list recycling with cleanup sweep and retired-block bound, d3d11 fence wiring onto the existing `d3d11_fence_*` implementations). Deliberately skipped: `texture_vk.c` raw-blit optimisation (reverted to upstream; this build is `--without-vkd3d`, GL path) and one cosmetic TRACE-removal hunk. A duplicated `WINED3D_FORMAT_ATTR_UNSIGNED` define from the hand merges was also removed |
 | + 0006 (win32u/winex11) | Applied with manual merges in `init.c` (dcomp-target offscreen skip, present guard), `bitblt.c` (black-flush suppression), `mouse.c` (null-hwnd release fallback; 11.22's refactored input helpers needed an explicit `INPUT` struct), `window.c` (focus-hint allowance, hand-merged: the Mutter `XSetInputFocus` reset line does not exist in 11.22 and was not reintroduced). `window.c` was temporarily reverted while diagnosing the Mutter mapping issue, then kept and re-merged by decision |
 
 Verified on the self-built Wine (Xvfb automation + Wayland desktop):
@@ -221,12 +221,15 @@ Verified on the self-built Wine (Xvfb automation + Wayland desktop):
   publishes to the X11 selection, and external clipboard content pastes into
   GPUI (fresh process). The soda runner's outbound clipboard regression is
   **not** inherited by this build.
-- Known remaining difference vs the soda runner: some Vietnamese glyphs
-  (e.g. `ướ`, `ổ`, `ử`) show as boxes in small text despite DejaVu/Noto
-  being registered in the prefix. Earlier notes suspected Wine-Staging
-  dwrite interference; the correction below shows Staging is not in this
-  build at all, so the cause is open (0003 port vs the soda/Valve base).
-  Cosmetic for now; listed here as an open porting item.
+- Vietnamese glyph boxes — **root-caused**: Wine's bundled
+  `tahoma.ttf` (the unit GPUI falls back to for UI text) lacks
+  U+01B0/U+01B1, U+1EED, U+1ED9 and U+1EDF entirely (verified with
+  `fc-query` charset parsing), while DejaVu Sans and Noto Sans cover
+  them. Setting the prefix registry substitution
+  `HKLM\...\FontSubstitutes "Tahoma"="DejaVu Sans"` (now done by
+  `scripts/setup-prefix.sh`) renders all Vietnamese text correctly.
+  Earlier suspicions of Wine-Staging dwrite interference were wrong:
+  Staging is not in this build (see correction below).
 - GPUI's clipboard cache-after-own-copy sequence (paste returning stale
   own-copy content) was only reproduced on the soda runner; not retested
   end-to-end on this build.
@@ -239,7 +242,7 @@ Disk/timing notes from the build: peak free space dropped to ~3.4 GB
 ### Correction: the base is upstream-only; captured patch series
 
 Diffing the build tree against a pristine WineHQ 11.22 tarball shows
-only **44 files** changed (7,336 insertions, 43 deletions) — exactly
+only **45 files** changed (7,557 insertions, 65 deletions) — exactly
 the giang17 layers 0002–0006 as hand-merged, and **no Wine-Staging**:
 the staging-added fonts (`fonts/arial.ttf`, …), `programs/winecfg/staging.c`,
 the d3drm StarWars implementation and the Staging LICENSE exceptions
@@ -257,8 +260,9 @@ Staging patches). Consequences:
 - The full delta is now captured as `patches/wine-11.22-gpui.patch`
   (git diff against the pristine tarball, with provenance header).
   Verified: it applies cleanly to a fresh upstream extraction and
-  reproduces all 44 build-tree files byte-for-byte. The unported 0005
-  hunks are preserved in `patches/rejected-0005/`.
+  reproduces all 45 build-tree files byte-for-byte. The 0005 rejects
+  have since been ported (see the layer table); `patches/rejected-0005/`
+  keeps only the hand-merged 0006 `window.c` hunk 6 reject.
 - `scripts/build-wine.sh` defaults to this captured series against
   upstream (`GPUI_PATCH_MODE=captured`); Wine-Staging is opt-in
   (`GPUI_APPLY_STAGING=1`, experimental, may reject), and the soda
@@ -269,31 +273,43 @@ Staging patches). Consequences:
 
 ### Manual test on the self-built Wine (Wayland desktop, virtual desktop)
 
-The self-built Wine does not map GPUI's top-level window under Mutter
-(it stays Iconic/Unmapped in multi-monitor virtual-screen geometry,
-although the same build maps and renders correctly under Xvfb and inside
-Wine's virtual-desktop container). Manual testing therefore ran inside
-`wine explorer /desktop=...` on the real desktop:
+Top-level windows do not map under Mutter from this shell-launched
+context (GPUI stays Iconic/Unmapped), although the same build maps and
+renders correctly under Xvfb/Xephyr and inside Wine's virtual-desktop
+container. Follow-up isolation showed this is **not Wine-specific**:
+plain Wine `notepad`, `xclock`, and an `xterm` launched via
+`gtk-launch` from the same agent shell are all iconified by
+Mutter/XWayland identically (trace: Wine requests `WM_STATE` Normal,
+Mutter immediately rewrites it to Iconic). Direct-launch mapping from
+a user terminal was not retested; treat this as a session/Mutter
+activation behaviour, not a build defect. Manual testing therefore
+ran inside `wine explorer /desktop=...` on the real desktop (its
+frame maps and is clickable), and automated checks run under
+Xvfb/Xephyr:
 
-- **Fonts are inconsistent**: some Vietnamese codepoints (e.g. `ướ`, `ổ`,
-  `ử` in small text) render as boxes while others (title, list rows,
-  input placeholder) render correctly. DejaVu/Noto are registered in the
-  prefix, so this is a fallback-selection difference vs the soda runner.
-  (Earlier suspicion of Wine-Staging dwrite interference is ruled out:
-  Staging is verified absent from this build; cause open.)
+- **Fonts are inconsistent** (root-caused and fixed): Wine's bundled
+  `tahoma.ttf` lacks U+01B0/U+01B1/U+1EED/U+1ED9/U+1EDF, so those
+  codepoints boxed while others fell back successfully. The prefix
+  substitution `Tahoma = DejaVu Sans` (now set by
+  `scripts/setup-prefix.sh`) renders all Vietnamese text correctly;
+  verified by screenshot.
 - **Vietnamese IME (UniKey) still drops characters** — same Wine IME
   limitation as on the soda runner; synthetic precomposed keys work.
 - **Shift+Left/Right selection and Ctrl+arrows do nothing** — limitation
   of the spike app (no selection model; modifier chords unhandled), not
   of Wine. Arrow keys themselves move the cursor, Backspace works.
-- **Mouse-wheel scrolling updates the scroll offset but the list does not
-  repaint** until another interaction (e.g. opening the second window)
-  forces a redraw; resizing the main window restores correct repainting,
-  and opening the second window again reintroduces the staleness. Treat
-  as a present-synchronisation fragility of the dcomp implementation;
-  the soda runner showed the related symptom (second window black until
-  moved/resized). On Xvfb automation earlier, scrolling repainted
-  correctly.
+- **Mouse-wheel scrolling breaks after the second window opens**
+  (reproduced deterministically under Xephyr both directly and inside
+  the virtual desktop): scrolling works and repaints before the second
+  window exists; after it is created, wheel events no longer scroll
+  the main window's list even after clicking the main window to
+  re-focus it, while other state changes on the main window (button
+  clicks, status text) still repaint correctly. This localises the
+  fault to GPUI's wheel/focus routing after a second window is
+  activated, not to Wine's present path. A minor related artifact:
+  after a scroll, the partially-clipped row at the top of the list
+  repaints garbled (GPUI partial-damage redraw), worst on the first
+  frame after scroll starts.
 - The soda-runner instance left idle on the desktop eventually hung;
   the self-built instance did not show this during the session.
   Log check afterwards: the soda GPUI log shows a clean startup
