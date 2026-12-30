@@ -189,6 +189,50 @@ Under Wine, exchange clipboard content with the outside world via files.
   verified on real Windows. For shipped releases, generate shaders with
   a real `fxc.exe` (e.g. a Windows CI runner) instead.
 
+## Self-built Wine (this repository, 2026-12-30)
+
+Built inside a rootless Podman container (`Containerfile`,
+`scripts/build-wine.sh`), x86_64-only, `--disable-tests --without-vkd3d
+--without-wayland`, MinGW-w64 PE toolchain. Published artefact:
+`wine-11.22-gpui-x86_64.tar.xz`, SHA-256
+`4f5217b6c74435a608355aca3286152548c2b4842c2aef237ccfaf0308e0d022`
+(found in `out/SHA256SUMS` next to `BUILDINFO.txt` with the exact pins).
+
+Porting was incremental, testing the GPUI example after every layer:
+
+| Stage | Result |
+|---|---|
+| Base: WineHQ 11.22 + Wine-Staging (`patchinstall.py --all`) | Builds clean. GPUI fails exactly like Kron4ek stock (font panic at `text_system.rs:629`) — baseline equivalence confirmed |
+| + 0003 (dwrite) | Applied cleanly. Fonts resolve; window renders with `GPUI_DISABLE_DIRECT_COMPOSITION=1` |
+| + 0002 (DirectComposition) | Manual merge: `device.c` implementation spliced from the reject file (its main hunk no longer matches 11.22 stubs); `dcomp.idl` needed deduplication — upstream 11.22 already defines 15 of the interfaces the patch adds, byte-identical; only `IDCompositionDevice4/5`, `IDCompositionTexture`, `IDCompositionDynamicTexture` are genuinely new |
+| + 0004 (dxgi/d3d11 composition) | Two hunks in `dlls/dxgi/swapchain.c` merged by hand. Upstream 11.22 already has a wined3d-level frame-latency waitable object, so the patch's dxgi-level event creation was *not* ported (present-side `SetEvent` kept, guarded) |
+| + 0005 (wined3d present) | **Partial.** Headers/spec/cs/swapchain/device/directx/stateblock/utils applied (some by hand). Deliberately skipped: `texture_vk.c` reverted to pre-patch state (Vulkan blit optimisation, unused on the GL path); `context_gl.c` BO-recycling not ported — `wined3d_context_gl_pop_free_bo` is a stub returning FALSE so callers allocate fresh buffers as upstream does. Remaining reject files (`adapter_gl.c`, `texture_gl.c`, `d3d11/device.c`, rest of `context_gl.c`) are optimisation/refinement hunks to port later |
+| + 0006 (win32u/winex11) | Applied with manual merges in `init.c` (dcomp-target offscreen skip, present guard), `bitblt.c` (black-flush suppression), `mouse.c` (null-hwnd release fallback; 11.22's refactored input helpers needed an explicit `INPUT` struct), `window.c` (focus-hint allowance) |
+
+Verified on the self-built Wine (Xvfb automation + Wayland desktop):
+
+- GPUI window renders with DirectComposition **enabled** (after GPUI's own
+  device-invalidation recovery from the initial swapchain resize).
+- Second window renders its content **immediately** (the soda runner showed
+  black until move/resize).
+- Clipboard works in **both directions** with the outside world: GPUI Copy
+  publishes to the X11 selection, and external clipboard content pastes into
+  GPUI (fresh process). The soda runner's outbound clipboard regression is
+  **not** inherited by this build.
+- Known remaining difference vs the soda runner: some Vietnamese glyphs
+  (e.g. `ướ`, `ổ`, `ử`) show as boxes in small text despite DejaVu/Noto
+  being registered in the prefix — the font-fallback path differs when
+  Wine-Staging's dwrite patches are in the tree. Cosmetic for now; listed
+  here as an open porting item.
+- GPUI's clipboard cache-after-own-copy sequence (paste returning stale
+  own-copy content) was only reproduced on the soda runner; not retested
+  end-to-end on this build.
+
+Disk/timing notes from the build: peak free space dropped to ~3.4 GB
+(build tree ≈ 2.3 GB + staging + tarball). The build tree is kept under
+`out/` (git-ignored) for incremental patch work; delete it with
+`rm -rf out/build` when only the tarball is needed.
+
 ## Licensing notes for redistribution
 
 - Wine is LGPL-2.1-or-later. Redistributing a built Wine tarball
