@@ -140,9 +140,12 @@ screenshots; manual tests ran on the real Wayland desktop.
 | Resize | No relayout via `xdotool windowsize` under Xvfb | Layout follows drag-resize (Xvfb artefact, no WM) |
 | Clean shutdown via window close | n/a (killed by signal in automation) | Exit code 0 |
 
-Example limitations (not Wine/GPUI bugs): the text field has no selection
-or horizontal scrolling (long text overflows), click-to-position is
-stubbed, and buttons are not keyboard-focusable.
+Example limitations at the time (not Wine/GPUI bugs): the text field had
+no selection or horizontal scrolling (long text overflows),
+click-to-position was stubbed, and buttons are not keyboard-focusable.
+Selection, word jumps and click-to-position have since been implemented
+in the synced spike and verified on the self-built Wine (matrix below);
+horizontal scrolling is still absent.
 
 ## Clipboard deep-dive
 
@@ -231,8 +234,10 @@ Verified on the self-built Wine (Xvfb automation + Wayland desktop):
   Earlier suspicions of Wine-Staging dwrite interference were wrong:
   Staging is not in this build (see correction below).
 - GPUI's clipboard cache-after-own-copy sequence (paste returning stale
-  own-copy content) was only reproduced on the soda runner; not retested
-  end-to-end on this build.
+  own-copy content on the soda runner) was retested end-to-end on this
+  build: copy inside GPUI, change the X11 clipboard externally, then
+  Paste reads the **new** external content. The soda staleness does not
+  reproduce here.
 
 Disk/timing notes from the build: peak free space dropped to ~3.4 GB
 (build tree ≈ 2.3 GB + staging + tarball). The build tree is kept under
@@ -295,9 +300,14 @@ Xvfb/Xephyr:
   verified by screenshot.
 - **Vietnamese IME (UniKey) still drops characters** — same Wine IME
   limitation as on the soda runner; synthetic precomposed keys work.
-- **Shift+Left/Right selection and Ctrl+arrows do nothing** — limitation
-  of the spike app (no selection model; modifier chords unhandled), not
-  of Wine. Arrow keys themselves move the cursor, Backspace works.
+- **Shift+Left/Right selection and Ctrl+arrows** — initially missing
+  from the spike app (no selection model; modifier chords unhandled),
+  not a Wine limitation. The spike has since been synced from the main
+  repository and extended with a selection model: Shift+arrows extend,
+  Ctrl+arrows jump by word, Ctrl+Shift+arrows extend by word,
+  click-to-position via measured glyph positions, typing over a
+  selection replaces it. All verified under Xephyr (see the self-built
+  matrix below).
 - **Mouse-wheel scrolling breaks after the second window opens**
   (reproduced deterministically under Xephyr both directly and inside
   the virtual desktop): scrolling works and repaints before the second
@@ -320,6 +330,28 @@ Xvfb/Xephyr:
   `env_logger` output is lost. For diagnosable runs, launch via
   `wine cmd /c ...` inside the virtual desktop (or run without the
   explorer shell and accept the mapping limitation).
+
+### Component matrix on the self-built Wine (Xephyr automation, 2026-12-30)
+
+Same GPUI example (synced spike with selection support), self-built
+Wine under Xephyr (`xdotool` input, `x11grab` screenshots). Differences
+vs the soda-runner matrix above are the point of this table.
+
+| Component | Self-built Wine | Notes |
+|---|---|---|
+| Window, static text, counter buttons | Pass | Counter 0→1 verified by screenshot |
+| ASCII typing | Pass | Stats + clipboard export agree byte-for-byte |
+| Vietnamese synthetic precomposed typing | Pass | `tiếng Việt có dấu` typed correctly; read back via `xclip` byte-identical |
+| Vietnamese IME (UniKey) | Not tested here | No IME under Xephyr; desktop manual result above (drops chars) stands |
+| Backspace/Delete/Home/End, arrows | Pass | incl. Home+Shift+End+Backspace clear-all |
+| Shift+arrows selection, Ctrl+arrows word jump, Ctrl+Shift+arrows, click-to-position, type-over-selection | Pass | Selection highlighted and reported (`sel a..b` in stats); click placed cursor at measured glyph boundary |
+| Mouse-wheel scrolling | Pass before second window; **fails after** | See manual-test note: wheel stops reaching the main list once a second window has been activated (GPUI routing, not Wine present); partial-row repaint artifact on first scroll frame |
+| Clipboard in-app | Pass | |
+| Clipboard Wine ↔ outside | **Pass both directions** | GPUI Copy → `xclip -o` exact string; external `xclip` set → GPUI Paste; cache sequence (own copy → external change → Paste) reads fresh content — the soda outbound breakage and inbound staleness are both absent |
+| File dialog open / select / cancel | Pass all three | Select via typed `Z:\...` path in the filename field; cancel via Esc; forward slashes are rejected by the common dialog's filename validation (use backslashes) |
+| Second window | Pass | Renders content immediately (soda: black until move/resize) |
+| Resize | Inconclusive automated | `xdotool windowsize` has no effect without a WM (Xephyr/Xvfb artifact, same as soda matrix); drag-resize in the virtual desktop worked in manual testing |
+| Clean shutdown via window close | Inconclusive automated | `_NET_CLOSE_WINDOW` is ignored without a WM to relay it; not a Wine/GPUI result |
 
 ## Licensing notes for redistribution
 
