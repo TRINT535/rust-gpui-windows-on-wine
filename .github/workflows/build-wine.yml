@@ -1,0 +1,96 @@
+name: Build Wine
+
+# Builds the self-built Wine (upstream 11.22 + captured giang17 series)
+# from pinned sources inside the Containerfile image and packages it.
+#
+# Triggers:
+#   - push of a release tag (v*)  -> build + draft GitHub Release
+#   - manual workflow_dispatch   -> build only (artifact upload)
+#
+# The release job uses the runner's automatic GITHUB_TOKEN (no PATs).
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Wine (x86_64, captured patch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build builder image
+        run: docker build -t rust-gpui-wine-builder -f Containerfile .
+
+      - name: Build Wine inside the container
+        run: |
+          docker run --rm \
+            -e GPUI_PATCH_MODE=captured \
+            -e MIN_FREE_GB=2 \
+            -e JOBS=4 \
+            -v "$PWD:/work/rust-gpui-windows-on-wine" \
+            -w /work/rust-gpui-windows-on-wine \
+            rust-gpui-wine-builder bash scripts/build-wine.sh
+
+      - name: Verify artifacts
+        run: |
+          cd out
+          sha256sum -c SHA256SUMS
+          grep -q '^staging=not-applied$' BUILDINFO.txt
+          PATCH_SHA=$(sha256sum ../patches/wine-11.22-gpui.patch | awk '{print $1}')
+          grep -qx "captured_patch_sha256=$PATCH_SHA" BUILDINFO.txt
+          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/x86_64-unix/winewayland.so'
+          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/x86_64-windows/winewayland.drv'
+          staging/usr/local/bin/wine --version
+          ls -lh wine-11.22-gpui-x86_64.tar.xz
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wine-11.22-gpui-x86_64
+          path: |
+            out/wine-11.22-gpui-x86_64.tar.xz
+            out/SHA256SUMS
+            out/BUILDINFO.txt
+          if-no-files-found: error
+
+  release:
+    name: Draft GitHub Release (tags only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wine-11.22-gpui-x86_64
+          path: release-assets
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-assets/wine-11.22-gpui-x86_64.tar.xz
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: |
+            release-assets/wine-11.22-gpui-x86_64.tar.xz
+            release-assets/SHA256SUMS
+            release-assets/BUILDINFO.txt
