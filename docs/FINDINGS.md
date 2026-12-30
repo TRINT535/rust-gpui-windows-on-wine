@@ -352,7 +352,10 @@ Xvfb/Xephyr:
   `wine explorer /desktop=...` detaches the child's stdout, so
   `env_logger` output is lost. For diagnosable runs, launch via
   `wine cmd /c ...` inside the virtual desktop (or run without the
-  explorer shell and accept the mapping limitation).
+  explorer shell and accept the mapping limitation). Update: the build
+now includes the Wayland driver (see the Wayland subsection below), which
+maps directly on the Wayland session like a native app; the virtual
+desktop workaround is no longer needed for manual testing.
 
 ### Component matrix on the self-built Wine (Xephyr automation, 2026-12-30)
 
@@ -375,6 +378,28 @@ vs the soda-runner matrix above are the point of this table.
 | Second window | Pass | Renders content immediately (soda: black until move/resize) |
 | Resize | Inconclusive automated | `xdotool windowsize` has no effect without a WM (Xephyr/Xvfb artifact, same as soda matrix); drag-resize in the virtual desktop worked in manual testing |
 | Clean shutdown via window close | Inconclusive automated | `_NET_CLOSE_WINDOW` is ignored without a WM to relay it; not a Wine/GPUI result |
+
+### Wayland driver: direct launch without the virtual desktop (2026-12-31)
+
+The build previously used `--without-wayland`, forcing the X11 driver
+under XWayland — where shell-launched top-level windows are iconified by
+Mutter (see above) and manual testing needed the virtual-desktop
+workaround. The build now includes `winewayland.drv`
+(`libwayland-dev`/`libwayland-scanner`, `libxkbcommon-dev`,
+`libxkbregistry-dev`, `libegl1-mesa-dev`, `linux-libc-dev` in the
+Containerfile; `--without-wayland` dropped from `scripts/build-wine.sh`).
+On this disk-tight machine the image rebuild did not fit, so the Wayland
+dev packages were apt-installed inside the existing builder container
+for the build run; the Containerfile remains the canonical recipe.
+
+Verified: launching the GPUI example directly with `WAYLAND_DISPLAY`
+set (no `DISPLAY`, no virtual desktop) maps the window normally on the
+Wayland session (probe: visible, foreground, no resize errors). Manual
+test on the real desktop: both windows work, scrolling works, and
+open/close cycles of the second window are normal — the flag-collision
+fix and popup `WM_PAINT` forwarding hold up outside Xephyr too.
+Vietnamese IME input still drops characters under the Wayland driver
+(same limitation as X11). The virtual-desktop workaround is retired.
 
 ## Licensing notes for redistribution
 

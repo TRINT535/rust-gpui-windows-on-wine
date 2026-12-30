@@ -50,7 +50,7 @@ NOTICE.md              attribution for every upstream project we rely on
 | GPUI Windows cross-build from Linux | Works, incl. release via precompiled shaders (`GPUI_SHADERS_DIR`) |
 | GPUI on stock Wine (Kron4ek Staging 11.22) | Fails: DirectComposition / DirectManipulation / `GetMatchingFonts` stubs |
 | GPUI on patched Wine (soda-d2d1 runner) | Works for window/text/mouse/scroll/dialogs; see matrix in FINDINGS |
-| Self-built Wine from pinned sources | Works: upstream WineHQ 11.22 + the captured giang17 series (`patches/`); GPUI renders with composition on. Open issues: Mutter window mapping, some boxed Vietnamese glyphs, scroll repaint staleness (see FINDINGS) |
+| Self-built Wine from pinned sources | Works: upstream WineHQ 11.22 + the captured giang17 series (`patches/`), including the Wayland driver — GPUI runs directly on a Wayland session with no virtual desktop. Vietnamese glyphs need the `Tahoma = DejaVu Sans` substitution from `setup-prefix.sh`; Vietnamese IME still drops characters (see FINDINGS) |
 | Vietnamese IME (UniKey) under Wine | Fails (characters dropped) — Wine IME limitation |
 | Clipboard with apps outside Wine | Fails both directions on the soda runner; on the self-built Wine both directions work in isolation tests (see FINDINGS) |
 
