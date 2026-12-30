@@ -765,8 +765,16 @@ impl Render for AppView {
                                         focus: false,
                                         ..Default::default()
                                     },
-                                    |window, cx| {
-                                        window.activate_window();
+                                    |_window, cx| {
+                                        // NOTE: deliberately no activate_window() here.
+                                        // GPUI's activate spawns a task that sends
+                                        // synthetic input to steal foreground; inside
+                                        // a Wine virtual desktop that input re-enters
+                                        // the wndproc while this window's creation
+                                        // task holds the App borrow (hit-testing
+                                        // RefCell error) and wedges creation, leaving
+                                        // the window black. Without it the window
+                                        // still shows and draws (unfocused).
                                         cx.new(|_| SecondView)
                                     },
                                 )

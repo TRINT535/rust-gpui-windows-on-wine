@@ -6,6 +6,9 @@
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::System::StationsAndDesktops::{
+    OpenDesktopW, SetThreadDesktop, DESKTOP_CONTROL_FLAGS,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowPlacement,
     GetWindowRect, GetWindowTextW, IsIconic, IsWindowVisible, GWL_STYLE, WINDOWPLACEMENT,
@@ -65,6 +68,30 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 fn main() {
+    // Optional arg: attach to a named desktop (e.g. a Wine virtual
+    // desktop "spike") before enumerating, since EnumWindows only sees
+    // windows on the calling thread's desktop.
+    if let Some(name) = std::env::args().nth(1) {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            if let Ok(hd) = OpenDesktopW(
+                windows::core::PCWSTR(wide.as_ptr()),
+                DESKTOP_CONTROL_FLAGS(0),
+                false,
+                // DESKTOP_READOBJECTS(0x1) | DESKTOP_ENUMERATE(0x40) |
+                // DESKTOP_SWITCHDESKTOP(0x100)
+                0x1 | 0x40 | 0x100,
+            ) {
+                if SetThreadDesktop(hd).is_ok() {
+                    println!("attached to desktop {name:?}");
+                } else {
+                    println!("SetThreadDesktop failed");
+                }
+            } else {
+                println!("OpenDesktopW({name:?}) failed");
+            }
+        }
+    }
     let mut out: Vec<String> = Vec::new();
     let _ = unsafe { EnumWindows(Some(enum_proc), LPARAM((&mut out as *mut Vec<String>) as isize)) };
     for line in &out {
