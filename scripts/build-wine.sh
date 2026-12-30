@@ -15,7 +15,7 @@
 set -euo pipefail
 
 WINE_VERSION="${WINE_VERSION:-11.22}"
-PATCH_LAYERS="${GPUI_PATCH_LAYERS:-0003 0002 0004 0005 0006}"
+PATCH_LAYERS="${GPUI_PATCH_LAYERS-0003 0002 0004 0005 0006}"
 JOBS="${JOBS:-3}"
 MIN_FREE_GB="${MIN_FREE_GB:-3}"
 
@@ -68,10 +68,13 @@ check_disk
 if [ ! -d "$WORK_DIR/wine-staging-${WINE_VERSION}" ]; then
     tar -xzf "$STAGING_TARBALL" -C "$WORK_DIR"
 fi
-(
-    cd "$SRC_DIR"
-    "$WORK_DIR/wine-staging-${WINE_VERSION}/patchinstall.sh" --all
-)
+if [ ! -f "$SRC_DIR/.staging-applied" ]; then
+    (
+        cd "$SRC_DIR"
+        python3 "$WORK_DIR/wine-staging-${WINE_VERSION}/staging/patchinstall.py" --all
+    )
+    touch "$SRC_DIR/.staging-applied"
+fi
 
 # --- giang17 patch layers (fetched by pinned commit, never vendored) -------
 if [ ! -d "$PATCHES_DIR/.git" ]; then

@@ -16,6 +16,7 @@ RUN apt-get update \
         libx11-dev libxext-dev libxkbfile-dev libxcomposite-dev \
         libxcursor-dev libxrandr-dev libxrender-dev libxinerama-dev \
         libxxf86vm-dev libgl1-mesa-dev \
+        gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /work
