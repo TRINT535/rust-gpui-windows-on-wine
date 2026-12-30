@@ -1,0 +1,101 @@
+# rust-gpui-windows-on-wine
+
+Running a Windows GPUI application under Wine on Debian — what blocks it,
+what fixes it, and a reproducible way to build a Wine that can do it.
+
+This is a community experiment report and toolkit. It is **not affiliated
+with** Zed Industries (GPUI), WineHQ, Valve, or the authors of the patches
+listed in [NOTICE.md](NOTICE.md).
+
+## TL;DR
+
+- A GPUI 0.3.0 Windows window **renders, accepts mouse/keyboard input and
+  opens native dialogs under Wine** — but only on a Wine build that has three
+  missing pieces implemented (see [docs/FINDINGS.md](docs/FINDINGS.md)):
+  DirectComposition, `IDWriteFontSet::GetMatchingFonts`, and a working
+  DirectManipulation manager.
+- Stock Wine (WineHQ + Staging, e.g. Kron4ek builds) and stock Valve/Proton
+  Wine fail at renderer/font initialisation. Verified by running and by
+  reading the sources.
+- The patch series by giang17 (created for JUCE 8 plugin GUIs) implements
+  exactly those pieces. Porting it to current WineHQ + Wine-Staging is the
+  goal of this repository: build from source, test after every patch layer.
+- This repository contains our own glue code (a DirectManipulation stub DLL,
+  a clipboard probe, an `fxc` shim) and build recipes. It does **not**
+  redistribute anyone else's Wine binaries.
+
+## Repository layout
+
+```
+Containerfile          build environment (Debian trixie + Wine build deps)
+scripts/
+  build-wine.sh        build Wine from pinned sources inside the container
+  setup-prefix.sh      init a prefix, install the DirectManipulation stub
+  run-and-verify.sh    launch the example on Xvfb and capture a screenshot
+dm-stub/               no-op directmanipulation.dll (Rust cdylib)
+clip-test/             minimal Win32 clipboard probe (NULL vs HWND variants)
+fxc-helper/            fxc.exe replacement running under Wine (D3DCompileFromFile)
+gpui-spike/            minimal GPUI app used as the verification fixture
+docs/FINDINGS.md       full findings: blockers, dead ends, test matrix
+NOTICE.md              attribution for every upstream project we rely on
+```
+
+## Status
+
+| Piece | State |
+|---|---|
+| GPUI example on Linux (native) | Works (verified 2026-12-29) |
+| GPUI Windows cross-build from Linux | Works, incl. release via precompiled shaders (`GPUI_SHADERS_DIR`) |
+| GPUI on stock Wine (Kron4ek Staging 11.22) | Fails: DirectComposition / DirectManipulation / `GetMatchingFonts` stubs |
+| GPUI on patched Wine (soda-d2d1 runner) | Works for window/text/mouse/scroll/dialogs; see matrix in FINDINGS |
+| Self-built Wine from pinned sources | In progress (this repository's main task) |
+| Vietnamese IME (UniKey) under Wine | Fails (characters dropped) — Wine IME limitation |
+| Clipboard with apps outside Wine | Fails both directions on the patched runner (see FINDINGS) |
+
+## Trying the example
+
+On a machine with a display:
+
+```bash
+# Native Linux build of the example
+cargo run --manifest-path gpui-spike/Cargo.toml
+
+# Windows build cross-compiled from Linux requires cargo-xwin and the
+# shader directory produced by gpui-spike/gen-shaders.sh; see FINDINGS.md.
+```
+
+To run the Windows build under Wine, use a Wine with the patches applied
+(see `scripts/build-wine.sh`), install `dm-stub` into the prefix with
+`scripts/setup-prefix.sh`, then launch the executable.
+`scripts/run-and-verify.sh` automates a headless launch plus screenshot
+under Xvfb.
+
+## Licence
+
+Code written for this repository is Apache-2.0 (see [LICENSE](LICENSE)).
+Upstream components retain their own licences; see [NOTICE.md](NOTICE.md)
+for the full attribution list, including the LGPL obligations that apply
+when redistributing built Wine binaries.
+
+## Tiếng Việt
+
+Repo này ghi lại toàn bộ quá trình chạy một ứng dụng GPUI bản Windows dưới
+Wine trên Debian: vì sao Wine gốc không chạy được (ba API còn thiếu:
+DirectComposition, DirectManipulation, `GetMatchingFonts` của DirectWrite),
+cách vá từng lớp, và cách tự build Wine từ nguồn đã pin để kiểm chứng.
+
+Kết quả chính:
+
+- GPUI trên Linux native chạy tốt (build, cửa sổ Wayland/X11, tương tác).
+- Cross-build sang Windows từ Linux làm được cả bản release, nhờ cơ chế
+  `GPUI_SHADERS_DIR` của chính GPUI (shader `.cso` sinh bằng Wine d3dcompiler
+  qua shim `fxc` tự viết trong repo này).
+- Dưới Wine đã vá (patch series của giang17, vốn làm cho plugin JUCE), cửa sổ
+  GPUI hiển thị, gõ phím, cuộn chuột, hộp thoại chọn file đều hoạt động.
+- Giới hạn còn lại của Wine: bộ gõ tiếng Việt UniKey mất ký tự, clipboard
+  không qua lại được giữa Wine và desktop Linux (đã chẩn đoán tới tầng
+  đồng bộ clipboard X11 của Wine), cửa sổ thứ hai cần kéo/resize mới vẽ lần đầu.
+
+Repo này chỉ chứa code tự viết và công thức build từ nguồn đã pin (không
+phân phối binary Wine của bất kỳ bên nào). Chi tiết xem `docs/FINDINGS.md`
+(và bảng ghi công `NOTICE.md`).

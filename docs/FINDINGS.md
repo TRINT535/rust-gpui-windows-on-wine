@@ -1,0 +1,203 @@
+# Findings: running a Windows GPUI app under Wine (Debian trixie, 2026-12-29/30)
+
+## Verdict in one paragraph
+
+A GPUI 0.3.0 Windows executable renders, accepts mouse/keyboard input and
+uses native dialogs under Wine — **only** on a Wine build where three
+missing APIs are implemented: DirectComposition, DirectManipulation and
+`IDWriteFontSet::GetMatchingFonts` (family-name overload). Stock Wine
+(Kron4ek Staging 11.22 from WineHQ upstream) and stock Valve/Proton Wine
+both lack all three. The patch series by giang17 (written for JUCE 8
+plugin GUIs) implements them; the soda-d2d1 runner packages that series
+on a Valve base and is the environment where the end-to-end success below
+was recorded. Self-building that series onto current WineHQ + Staging,
+testing after every patch layer, is this repository's main task.
+
+## Environment
+
+- Machine: i5-6300HQ (4 threads), 15 GiB RAM, Intel HD 530, Debian 13,
+  Wayland desktop session, ~11 GB free disk at investigation time.
+- GPUI: crates `gpui` + `gpui_platform` pinned `=0.3.0`.
+- Example app: `gpui-spike/` (counter, text field, scrolling list,
+  clipboard buttons, file dialog, second window).
+
+## The three blockers, in the order they appear
+
+### 1. DirectComposition (renderer creation)
+
+GPUI's Windows renderer (`gpui_renderer_d3d11`) creates a composition
+swapchain by default. Stock Wine has no usable `dcomp.dll`:
+`DCompositionCreateDevice{,2,3}` return `E_NOTIMPL` (verified in
+Valve's bleeding-edge tree, `dlls/dcomp/device.c`, and in WineHQ's).
+
+GPUI ships an official escape hatch:
+`GPUI_DISABLE_DIRECT_COMPOSITION=1` switches to `CreateSwapChainForHwnd`.
+With the flag set on stock Wine the renderer gets further but still dies
+at blocker 2/3. The patched runner implements DirectComposition, so the
+final configuration needs no flag.
+
+### 2. DirectManipulation (fatal, window creation)
+
+`gpui_platform_windows` creates a `DirectManipulationHandler` while
+building the window state and propagates failure with `?`
+(`window.rs:162`, `"initializing Direct Manipulation"`). Wine's builtin
+`directmanipulation.dll` returns `E_NOTIMPL` / `E_ACCESSDENIED` depending
+on build. Workaround in this repo: `dm-stub/`, a no-op COM DLL
+implementing exactly the manager/viewport/update-manager methods GPUI
+calls. Placed in the prefix `system32`, it is loaded automatically;
+removing it reproduces the failure immediately. Mouse/keyboard input does
+not need DirectManipulation (it flows through the regular `WM_*` paths);
+only touchpad gestures would.
+
+### 3. DirectWrite font matching (panic)
+
+GPUI resolves every font through `IDWriteFontSet::GetMatchingFonts`
+(family-name overload), both for the primary font and for fallbacks
+(`gpui_platform_windows/src/direct_write.rs`). In Wine this function is a
+stub:
+
+```c
+static HRESULT WINAPI dwritefontset_GetMatchingFonts_(...) {
+    FIXME(...);
+    return E_NOTIMPL;
+}
+```
+
+Verified in Valve's bleeding-edge tree (`dlls/dwrite/font.c`) and
+empirically on Kron4ek Staging 11.22: GPUI panics with
+`failed to resolve font '.SystemUIFont' or any of the fallbacks: …`
+regardless of which fonts are installed in the prefix. This is the
+decisive blocker; no configuration, font package or registry tweak in
+stock Wine changes it.
+
+Note the near-identical `IDWriteFontFamily::GetMatchingFonts` *is*
+implemented in Wine — GPUI just never calls that overload.
+
+## Dead ends that were tested and ruled out
+
+- **Stock Wine (Kron4ek Staging 11.22)**: window is created (960×600
+  default), renderer creation aborts (`WM_NCCREATE` abort in the Wine
+  log, `GetDeviceRemovedReason` spin). The copy on the test machine was
+  verified byte-identical to the official release asset (4,192 files),
+  so this is not a corrupt download.
+- **DXVK 3.2.1** (installed into the prefix, llvmpipe and Intel Vulkan):
+  device creation succeeds (FL 11.1) but GPUI stops with
+  `Creating DirectX renderer: Creating DirectX resources: 0x887A0004`
+  (DXGI_ERROR_DEVICE_REMOVED). DXVK also logs two unknown-interface
+  queries, one of which is `IID_ID3D12CommandQueue` — almost certainly
+  Wine/DXVK-internal probing, not GPUI (GPUI 0.3 has no D3D12 path).
+- **Proton / GE-Proton**: source audit of Valve's bleeding-edge Wine
+  (the base of Proton 11 / GE-Proton11-20) shows the same three stubs;
+  GE-Proton's patch directories contain no dwrite/dcomp/DirectManipulation
+  fix. Stock Proton is therefore expected to fail identically at the
+  font panic. (Not run empirically to save ~600 MB download.)
+
+## What works: the patched runner
+
+Runner used for the successful runs: `soda-d2d1-11.0-2` (HeapHeapHooray),
+i.e. Valve bleeding-edge Wine 11.0 + wine-tkg `valve-exp-bleeding`
+preset + giang17's six patches. An independent audit of that repository
+found: the workflow genuinely builds the published tarball on GitHub
+Actions, the asset digest matches, the patches touch only the advertised
+subsystems (d2d1, dcomp, dwrite, dxgi/d3d11, wined3d, win32u/winex11),
+and no network/exfiltration behaviour exists in the patches or workflow.
+Caveats, recorded here deliberately:
+
+- The runner is a personal, AI-assisted port (the author credits Kimi K3),
+  published within ~28 hours of the repository's creation, with squashed
+  patch files (per-commit history lost), unpinned actions/tooling in the
+  workflow, no signing or attestation, and CI step logs not publicly
+  inspectable.
+- We therefore use it only as the *reference that the combination works*;
+  the goal of this repository is a self-built equivalent from pinned
+  sources (see `scripts/build-wine.sh`).
+
+Also required on that runner: `icuuc.dll`/`icuin.dll`/`icu.dll` copied
+from a Kron4ek prefix (the soda build was compiled without ICU), plus our
+`dm-stub` DLL (above). The runner's patched `GetMatchingFonts` resolves
+Tahoma/Arial/DejaVu from the prefix font set; `.SystemUIFont` itself
+still warns and GPUI falls back successfully.
+
+## Component test matrix (GPUI example, patched runner)
+
+Automated tests ran on Xvfb with `xdotool` input and `x11grab`
+screenshots; manual tests ran on the real Wayland desktop.
+
+| Component | Automated (Xvfb) | Manual (desktop) |
+|---|---|---|
+| Window, static text, hover, counter buttons | Pass | Pass |
+| ASCII typing via `WM_CHAR` → `EntityInputHandler` | Pass (stats 14 chars/14 bytes) | — |
+| Vietnamese precomposed glyphs via synthetic keys | Pass (32 chars/35 bytes, correct diacritics) | — |
+| Vietnamese via real IME (ibus-unikey) | n/a | **Fail: many characters dropped** — Wine IME composition is weak; direct/backspace-based input methods untested |
+| Backspace / Delete / Home / End | Pass | Pass |
+| Arrow keys | Pass (cursor moves; deletes correct char) | Keys received; pipe moves 1 char (subtle). Clicking does not place the text cursor (stub in the example) and focus does not leave the text field on outside clicks (buttons are not focusable in the example) |
+| Mouse-wheel scrolling list | Pass | Pass |
+| Clipboard inside the app | Pass | Pass |
+| Clipboard Wine ↔ desktop | Fail (see deep-dive) | Fail both directions |
+| File dialog: open / select / cancel (Esc) | Pass all three | — |
+| Second window | Created 320×200 but content black | Content appears only after move/click-titlebar/resize; both windows movable/resizable |
+| Resize | No relayout via `xdotool windowsize` under Xvfb | Layout follows drag-resize (Xvfb artefact, no WM) |
+| Clean shutdown via window close | n/a (killed by signal in automation) | Exit code 0 |
+
+Example limitations (not Wine/GPUI bugs): the text field has no selection
+or horizontal scrolling (long text overflows), click-to-position is
+stubbed, and buttons are not keyboard-focusable.
+
+## Clipboard deep-dive
+
+In-app copy/paste works everywhere. Crossing the Wine boundary fails on
+the patched runner in both directions, and isolation tests with the
+standalone `clip-test/` program localise the causes:
+
+| Test | Kron4ek stock | soda-d2d1 runner |
+|---|---|---|
+| Write `CF_UNICODETEXT` → read back with `xclip` (Xvfb) | **Pass** for both `OpenClipboard(NULL)` and `OpenClipboard(hwnd)` | **Fail for both variants** — Wine never claims the X11 CLIPBOARD selection |
+| Set clipboard with `xclip` → read in Wine | Pass | Pass |
+| GPUI Paste button after external set | n/a (GPUI cannot start) | Returns GPUI's own previously copied text (stale) |
+
+Conclusions:
+
+1. The outbound failure is a **regression specific to the patched
+   runner** (its win32u/winex11 patch layer or a build without XFixes),
+   not a GPUI property and not the `OpenClipboard(NULL)` pattern GPUI
+   uses (both variants fail there, both work on stock Wine).
+2. The inbound GPUI staleness is GPUI-side caching: GPUI refreshes its
+   cached clipboard item on `WM_DRAWCLIPBOARD`, which Wine does not
+   deliver for externally-originated changes. A direct reader without
+   caching sees the new content fine. On real Windows the notification
+   fires correctly, so this is a Wine-environment artefact.
+3. The Wayland↔X11 bridge itself (Mutter/XWayland) was verified healthy
+   in both directions with `wl-copy`/`xclip` markers; it is not involved
+   in either failure above.
+
+Practical guidance: do not contort application code for these cases.
+Under Wine, exchange clipboard content with the outside world via files.
+
+## GPUI cross-build shader story (for Windows release builds)
+
+`gpui_renderer_d3d11`'s build script:
+
+- On Windows: compiles `shaders.hlsl` with the SDK's `fxc.exe`
+  (or `$GPUI_FXC_PATH`).
+- Cross-building on Linux: `GPUI_FXC_PATH` is ignored (the compile code
+  is `#[cfg(windows)]`). Release builds require `GPUI_SHADERS_DIR`
+  pointing at prebuilt `.cso` files; debug cross-builds embed empty
+  placeholders and cannot create a renderer at all.
+- `fxc-helper/` + `fxc-wrapper.sh` + `gen-shaders.sh` generate those
+  `.cso` files under Wine (16 shaders, ~10 s). The resulting blobs are
+  accepted by Wine's d3dcompiler consumers; they have **not** been
+  verified on real Windows. For shipped releases, generate shaders with
+  a real `fxc.exe` (e.g. a Windows CI runner) instead.
+
+## Licensing notes for redistribution
+
+- Wine is LGPL-2.1-or-later. Redistributing a built Wine tarball
+  requires making the corresponding source available — satisfied by
+  publishing the pinned source commits, the exact patch set, and the
+  build script, plus Wine's `COPYING.LIB` inside the tarball.
+- Do not bundle: Microsoft fonts, DXVK (not needed; GPUI uses the
+  wined3d path here), or anyone's prebuilt Wine binaries (in particular
+  not the soda-d2d1 release asset — fetch its patch files by pinned
+  commit at build time instead).
+- Do not brand a build "Proton" (Valve trademark). This project is
+  unofficial and unaffiliated; see `NOTICE.md`.
