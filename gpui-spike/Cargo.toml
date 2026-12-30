@@ -1,0 +1,23 @@
+# GPUI test application used to verify GPUI-on-Wine behaviour (see ../docs/FINDINGS.md).
+# Standalone crate; builds natively on Linux and cross-builds to Windows with cargo-xwin.
+[workspace]
+
+[package]
+name = "gpui-spike"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+env_logger = "0.11"
+futures = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform = { version = "=0.3.0", default-features = false }
+
+[profile.dev]
+debug = 1

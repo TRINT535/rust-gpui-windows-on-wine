@@ -1,0 +1,26 @@
+# Standalone clipboard-mechanism probe for Wine/X11, isolated from GPUI.
+# Two variants: OpenClipboard(NULL) (what GPUI does) and OpenClipboard(hwnd).
+[workspace]
+
+[package]
+name = "clip-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "clip-test"
+path = "src/main.rs"
+
+[dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+debug = 1

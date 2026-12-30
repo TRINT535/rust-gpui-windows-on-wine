@@ -1,0 +1,12 @@
+# Build outputs and local work areas — never commit these.
+target/
+**/target/
+out/
+staging/
+wine-src/
+wine-staging-src/
+prefix*/
+*.tar.xz
+*.tar.gz
+*.log
+*.cso

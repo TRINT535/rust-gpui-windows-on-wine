@@ -1,0 +1,12 @@
+# HLSL helper replacing fxc.exe: runs under Wine and uses D3DCompileFromFile
+# (Wine's d3dcompiler) to produce .cso files for GPUI's Windows renderer.
+[workspace]
+
+[package]
+name = "fxc-helper"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+windows = { version = "0.57", features = ["Win32_Graphics_Direct3D_Fxc"] }
