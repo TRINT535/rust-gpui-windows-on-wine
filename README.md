@@ -48,11 +48,15 @@ NOTICE.md              attribution for every upstream project we rely on
 |---|---|
 | GPUI example on Linux (native) | Works (verified 2026-12-29) |
 | GPUI Windows cross-build from Linux | Works, incl. release via precompiled shaders (`GPUI_SHADERS_DIR`) |
+| Windows shaders (`fxc-helper/`) | Generated via Wine's d3dcompiler shim; **not verified on real Windows** — use a real `fxc.exe` (e.g. a Windows CI runner) for shipped releases |
 | GPUI on stock Wine (Kron4ek Staging 11.22) | Fails: DirectComposition / DirectManipulation / `GetMatchingFonts` stubs |
 | GPUI on patched Wine (soda-d2d1 runner) | Works for window/text/mouse/scroll/dialogs; see matrix in FINDINGS |
 | Self-built Wine from pinned sources | Works: upstream WineHQ 11.22 + the captured giang17 series (`patches/`), including the Wayland driver — GPUI runs directly on a Wayland session with no virtual desktop. Vietnamese glyphs need the `Tahoma = DejaVu Sans` substitution from `setup-prefix.sh`; Vietnamese IME still drops characters (see FINDINGS) |
 | Vietnamese IME (UniKey) under Wine | Fails (characters dropped) — Wine IME limitation |
 | Clipboard with apps outside Wine | Fails both directions on the soda runner; on the self-built Wine both directions work in isolation tests (see FINDINGS) |
+
+Known provisional pieces and validation limits are listed in
+[docs/FINDINGS.md](docs/FINDINGS.md).
 
 ## Trying the example
 
@@ -91,16 +95,17 @@ Kết quả chính:
 - GPUI trên Linux native chạy tốt (build, cửa sổ Wayland/X11, tương tác).
 - Cross-build sang Windows từ Linux làm được cả bản release, nhờ cơ chế
   `GPUI_SHADERS_DIR` của chính GPUI (shader `.cso` sinh bằng Wine d3dcompiler
-  qua shim `fxc` tự viết trong repo này).
+  qua shim `fxc` tự viết trong repo này) — lưu ý các shader này **chưa được
+  kiểm chứng trên Windows thật**.
 - Dưới Wine đã vá (patch series của giang17, vốn làm cho plugin JUCE), cửa sổ
-  GPUI hiển thị, gõ phím, cuộn chuột, hộp thoại chọn file đều hoạt động.
+  GPUI hiển thị, gõ phím, cuộn chuột, hộp thoại chọn file đều hoạt động;
+  bản build kèm Wayland driver nên chạy trực tiếp trên phiên Wayland,
+  không cần Virtual Desktop.
 - Giới hạn còn lại: bộ gõ tiếng Việt UniKey mất ký tự dưới Wine; trên
   runner Soda clipboard không qua lại được với desktop Linux, còn trên
   bản tự build của repo này thì clipboard qua lại được cả hai chiều
-  (kiểm chứng cô lập). Vẫn còn lỗi mở: cửa sổ chính bị Wine biến thành
-  Iconic dưới Mutter (chạy trong Virtual Desktop thì bình thường), một
-  số glyph tiếng Việt hiển thị thành ô vuông ở cỡ chữ nhỏ, và danh sách
-  cuộn không tự vẽ lại sau khi mở cửa sổ thứ hai.
+  (kiểm chứng cô lập). Font tiếng Việt cần substitution
+  `Tahoma = DejaVu Sans` (có sẵn trong `scripts/setup-prefix.sh`).
 
 Repo này chỉ chứa code tự viết và công thức build từ nguồn đã pin (không
 phân phối binary Wine của bất kỳ bên nào). Chi tiết xem `docs/FINDINGS.md`
