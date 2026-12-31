@@ -329,17 +329,16 @@ of leaving it and what a proper replacement would look like.
   Xvfb, each DLL in parallel in patched and pristine-11.22 variants.
   Baseline comparison: dwrite is byte-identical between variants (the
   same 3 `HitTestTextRange` failures — an upstream stub, not a 0003
-  regression); d3d11 is clean in both. dxgi could not be compared yet:
-  both legs died early from test-harness instability (explorer/Xvfb
-  startup inside the container: `BadCursor` and "no driver could be
-  loaded" on one leg, an execute-access page fault on the other)
-  rather than reaching the suite body. Earlier single-job runs at
-  1280x800 showed only environment failures in dxgi (refresh rate,
-  window rects, screen-fit skips). dcomp has no test directory
-  upstream. Logs are kept as `wine-tests-<dll>-<variant>` artifacts.
-  The jobs do not gate yet: promoting them needs the dxgi harness
-  startup hardened (server-ready wait) and the remaining environment
-  noise triaged.
+  regression); d3d11 is clean in both. dxgi completed its suite only
+  after hardening the Xvfb readiness wait (an earlier attempt died in
+  harness startup on both legs): at 2560x1600 both variants report the
+  identical 30 failures — all environment noise (refresh rate 0/1,
+  window-rect expectations vs the virtual screen, screen-fit skips) —
+  so there is no patched-only failure either. dcomp has no test
+  directory upstream. Logs are kept as `wine-tests-<dll>-<variant>`
+  artifacts. The jobs do not gate yet: promoting them needs the
+  environment noise above triaged or allow-listed by exact failure
+  text, since a raw failure count is meaningless on Xvfb.
 - **No i386 package.** A dual-arch build drops the x86_64 Wayland
   unixlib (upstream makedep only compiles it for i386), and a pure-i386
   build fails in winebuild's host import-lib rule for msvcr70
