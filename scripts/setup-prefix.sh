@@ -24,8 +24,20 @@ export WINEDEBUG="${WINEDEBUG:--all}"
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 
 "$WINE_BIN" --version
-timeout 180 "$WINE_BIN" wineboot --init || true
-"$WINE_BIN" wineserver -w || true
+# Invoke wineboot/wineserver as sibling binaries when present: going
+# through `wine wineboot` fails with "Application could not be started".
+WINEBOOT_BIN="$(dirname "$WINE_BIN")/wineboot"
+if [ -x "$WINEBOOT_BIN" ]; then
+    timeout 180 "$WINEBOOT_BIN" --init || true
+else
+    timeout 180 "$WINE_BIN" wineboot --init || true
+fi
+WINESERVER_BIN="$(dirname "$WINE_BIN")/wineserver"
+if [ -x "$WINESERVER_BIN" ]; then
+    "$WINESERVER_BIN" -w || true
+else
+    "$WINE_BIN" wineserver -w || true
+fi
 
 SYSTEM32="$PREFIX_DIR/drive_c/windows/system32"
 mkdir -p "$SYSTEM32"

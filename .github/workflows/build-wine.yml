@@ -75,6 +75,9 @@ jobs:
       DISPLAY: ':99'
       WINEPREFIX: ${{ github.workspace }}/ci-prefix
       WINEDLLOVERRIDES: 'directmanipulation=n,mscoree,mshtml='
+      # dm-stub, fxc-helper and gpui-spike are separate workspaces; a
+      # shared target dir keeps their output paths uniform.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
