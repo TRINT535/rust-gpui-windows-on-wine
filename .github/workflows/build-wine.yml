@@ -122,7 +122,11 @@ jobs:
       - name: Install host tools (Xvfb, ffmpeg, clang/lld for cargo-xwin)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb ffmpeg clang lld llvm
+          # libegl1/libgl1: Wine's unix side dlopens libEGL/libGL on the
+          # host; without them the first PE process dies with an
+          # execute-access page fault ("unhandled page fault on execute
+          # access") and gen-shaders hangs forever.
+          sudo apt-get install -y --no-install-recommends xvfb ffmpeg clang lld llvm libegl1 libgl1 libglx-mesa0
           # gpui's build.rs invokes llvm-rc on the host to compile its
           # Windows resource; Ubuntu ships it under /usr/lib/llvm-*/bin,
           # which is not on PATH.
@@ -158,6 +162,7 @@ jobs:
         run: cargo fetch --target x86_64-pc-windows-msvc --manifest-path gpui-spike/Cargo.toml
 
       - name: Generate GPUI shaders with the built Wine (fxc-helper)
+        timeout-minutes: 10
         env:
           WINE_BIN: ${{ github.workspace }}/wine-install/usr/local/bin/wine
           WINEPATH_BIN: ${{ github.workspace }}/wine-install/usr/local/bin/winepath
