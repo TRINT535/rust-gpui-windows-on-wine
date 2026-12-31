@@ -324,6 +324,13 @@ of leaving it and what a proper replacement would look like.
 - **`texture_vk.c` raw-blit optimisation skipped** and one cosmetic
   TRACE-removal hunk not ported. The build is `--without-vkd3d`, so the
   Vulkan path is inactive; revisit only if a Vulkan build is wanted.
+- **No i386 package.** A dual-arch build drops the x86_64 Wayland
+  unixlib (upstream makedep only compiles it for i386), and a pure-i386
+  build fails in winebuild's host import-lib rule for msvcr70
+  (`-m64` against thiscall exports). Both were reproduced on GitHub
+  Actions (runs 52955188225 / 52960134409); the release build therefore
+  stays x86_64-only per-arch via `GPUI_ARCHS` until upstream fixes
+  either path.
 - **Build-environment shortcuts on the reference machine:** the
   builder image could not be rebuilt for the Wayland deps (disk
   space), so they were apt-installed into the container at build time

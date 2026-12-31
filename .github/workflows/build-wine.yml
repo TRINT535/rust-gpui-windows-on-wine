@@ -28,9 +28,12 @@ jobs:
     strategy:
       # One arch per package: in a dual-arch build upstream Wine only
       # compiles the Wayland driver's unixlib for i386 (see
-      # scripts/build-wine.sh GPUI_ARCHS note).
+      # scripts/build-wine.sh GPUI_ARCHS note), and a pure-i386 build
+      # currently fails in winebuild's msvcr70 import-lib rule. Until
+      # upstream fixes either, the release build is x86_64-only; the
+      # matrix stays single-entry so an i386 leg can be re-added here.
       matrix:
-        arch: [x86_64, i386]
+        arch: [x86_64]
       fail-fast: false
     steps:
       - name: Check out repository
@@ -203,25 +206,16 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Download build artifacts (both arches)
+      - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
+          name: wine-11.22-gpui-x86_64
           path: release-assets
-
-      - name: Stage release files (unique names per arch)
-        run: |
-          for arch in x86_64 i386; do
-            mv "release-assets/wine-11.22-gpui-$arch/SHA256SUMS" "release-assets/SHA256SUMS-$arch"
-            mv "release-assets/wine-11.22-gpui-$arch/BUILDINFO.txt" "release-assets/BUILDINFO-$arch.txt"
-          done
-          ls -lh release-assets/*
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: |
-            release-assets/wine-11.22-gpui-x86_64/wine-11.22-gpui-x86_64.tar.xz
-            release-assets/wine-11.22-gpui-i386/wine-11.22-gpui-i386.tar.xz
+          subject-path: release-assets/wine-11.22-gpui-x86_64.tar.xz
 
       - name: Create draft release
         uses: softprops/action-gh-release@v2
@@ -229,9 +223,6 @@ jobs:
           draft: true
           generate_release_notes: true
           files: |
-            release-assets/wine-11.22-gpui-x86_64/wine-11.22-gpui-x86_64.tar.xz
-            release-assets/wine-11.22-gpui-i386/wine-11.22-gpui-i386.tar.xz
-            release-assets/SHA256SUMS-x86_64
-            release-assets/SHA256SUMS-i386
-            release-assets/BUILDINFO-x86_64.txt
-            release-assets/BUILDINFO-i386.txt
+            release-assets/wine-11.22-gpui-x86_64.tar.xz
+            release-assets/SHA256SUMS
+            release-assets/BUILDINFO.txt
