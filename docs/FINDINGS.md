@@ -324,6 +324,18 @@ of leaving it and what a proper replacement would look like.
 - **`texture_vk.c` raw-blit optimisation skipped** and one cosmetic
   TRACE-removal hunk not ported. The build is `--without-vkd3d`, so the
   Vulkan path is inactive; revisit only if a Vulkan build is wanted.
+- **Wine test suites run in CI (informational).** The `wine-tests` job
+  builds with tests enabled and runs the dwrite/dxgi/d3d11/dcomp suites
+  under Xvfb. First full CI pass: d3d11 clean; dxgi has environment
+  failures only (refresh rate 0/1, window-rect expectations vs the
+  1280x800 Xvfb screen, several sections skipped for screen size);
+  dwrite layout has 3 failures in `HitTestTextRange`, which is an
+  upstream stub (`fixme:dwrite:dwritetextlayout_HitTestTextRange ...
+  stub`) unrelated to the 0003 port; dcomp has no test directory
+  upstream. Logs are kept as the `wine-tests-logs` artifact. The job
+  does not gate yet: promoting it needs those environment failures
+  triaged first (e.g. a larger virtual screen, and confirming the
+  dwrite layout failures against a pristine-11.22 baseline).
 - **No i386 package.** A dual-arch build drops the x86_64 Wayland
   unixlib (upstream makedep only compiles it for i386), and a pure-i386
   build fails in winebuild's host import-lib rule for msvcr70
