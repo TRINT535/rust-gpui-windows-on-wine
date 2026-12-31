@@ -247,7 +247,7 @@ Disk/timing notes from the build: peak free space dropped to ~3.4 GB
 ### Correction: the base is upstream-only; captured patch series
 
 Diffing the build tree against a pristine WineHQ 11.22 tarball shows
-only **45 files** changed (7,557 insertions, 65 deletions) — exactly
+only **46 files** changed (8,087 insertions, 68 deletions) — exactly
 the giang17 layers 0002–0006 as hand-merged, and **no Wine-Staging**:
 the staging-added fonts (`fonts/arial.ttf`, …), `programs/winecfg/staging.c`,
 the d3drm StarWars implementation and the Staging LICENSE exceptions
@@ -265,7 +265,8 @@ Staging patches). Consequences:
 - The full delta is now captured as `patches/wine-11.22-gpui.patch`
   (git diff against the pristine tarball, with provenance header).
   Verified: it applies cleanly to a fresh upstream extraction and
-  reproduces all 45 build-tree files byte-for-byte. The 0005 rejects
+  reproduces all 46 build-tree files byte-for-byte (including the new
+  `dlls/d3d11/fence.c`). The 0005 rejects
   have since been ported (see the layer table); `patches/rejected-0005/`
   keeps only the hand-merged 0006 `window.c` hunk 6 reject.
 - `scripts/build-wine.sh` defaults to this captured series against
