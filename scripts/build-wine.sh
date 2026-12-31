@@ -30,6 +30,8 @@
 #   GPUI_PATCH_LAYERS       soda mode only: layer numbers, in order
 #                           (default: "0003 0002 0004 0005 0006";
 #                            add 0001 for the optional Direct2D layer)
+#   GPUI_ENABLE_TESTS       build Wine's test programs too (default: 0 =
+#                           --disable-tests, as in the release build)
 #   JOBS                    parallel make jobs (default: 3)
 #   MIN_FREE_GB             abort if free disk drops below this (default: 3)
 set -euo pipefail
@@ -38,6 +40,11 @@ WINE_VERSION="${WINE_VERSION:-11.22}"
 PATCH_MODE="${GPUI_PATCH_MODE:-captured}"
 APPLY_STAGING="${GPUI_APPLY_STAGING:-0}"
 ARCHS="${GPUI_ARCHS:-x86_64}"
+if [ "${GPUI_ENABLE_TESTS:-0}" = "1" ]; then
+    TESTS_FLAG=""
+else
+    TESTS_FLAG="--disable-tests"
+fi
 PATCH_LAYERS="${GPUI_PATCH_LAYERS-0003 0002 0004 0005 0006}"
 JOBS="${JOBS:-3}"
 MIN_FREE_GB="${MIN_FREE_GB:-3}"
@@ -159,7 +166,7 @@ if command -v autoreconf >/dev/null 2>&1; then
 fi
 CFLAGS="-O2 -msse3" ./configure \
     --enable-archs="$ARCHS" \
-    --disable-tests \
+    $TESTS_FLAG \
     --without-vkd3d \
     ${EXTRA_CONFIGURE_FLAGS:-}
 
@@ -185,7 +192,7 @@ tar -cJf "$OUT_DIR/$PACKAGE" -C "$STAGING_DIR" .
         echo "patch_ref=$PATCH_REF"
         echo "captured_patch_sha256=$CAPTURED_PATCH_SHA256"
         echo "soda_commit=$SODA_COMMIT"
-        echo "configure_flags=--enable-archs=$ARCHS --disable-tests --without-vkd3d"
+        echo "configure_flags=--enable-archs=$ARCHS ${TESTS_FLAG:-tests-enabled} --without-vkd3d"
         echo "cflags=-O2 -msse3"
         echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } > BUILDINFO.txt

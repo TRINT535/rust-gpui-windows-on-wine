@@ -19,6 +19,7 @@ RUN dpkg --add-architecture i386 \
         libxxf86vm-dev libgl1-mesa-dev \
         libwayland-dev libxkbcommon-dev libxkbregistry-dev \
         libegl1-mesa-dev linux-libc-dev \
+        xvfb \
         gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
         gcc-mingw-w64-i686 binutils-mingw-w64-i686 \
         libc6-dev-i386 \
