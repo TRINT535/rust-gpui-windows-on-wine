@@ -97,7 +97,15 @@ jobs:
       - name: Install host tools (Xvfb, ffmpeg, clang/lld for cargo-xwin)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb ffmpeg clang lld
+          sudo apt-get install -y --no-install-recommends xvfb ffmpeg clang lld llvm
+          # gpui's build.rs invokes llvm-rc on the host to compile its
+          # Windows resource; Ubuntu ships it under /usr/lib/llvm-*/bin,
+          # which is not on PATH.
+          LLVM_RC=$(find /usr/lib/llvm-* -maxdepth 2 -name llvm-rc -type f | head -1)
+          if [ -n "$LLVM_RC" ]; then
+            sudo ln -sf "$LLVM_RC" /usr/local/bin/llvm-rc
+          fi
+          which llvm-rc
 
       - name: Start Xvfb
         run: |
