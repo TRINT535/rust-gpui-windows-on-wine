@@ -22,6 +22,11 @@
 #                           was verified NOT to be in the tested tree.
 #                           Enabling it is an experiment: the captured
 #                           patch may reject against a Staging tree.
+#   GPUI_ARCHS              architectures to build (default: x86_64)
+#                           One arch per package: in a dual-arch build
+#                           upstream Wine only compiles the Wayland
+#                           driver's unixlib for i386, leaving x86_64
+#                           without a Wayland driver.
 #   GPUI_PATCH_LAYERS       soda mode only: layer numbers, in order
 #                           (default: "0003 0002 0004 0005 0006";
 #                            add 0001 for the optional Direct2D layer)
@@ -32,6 +37,7 @@ set -euo pipefail
 WINE_VERSION="${WINE_VERSION:-11.22}"
 PATCH_MODE="${GPUI_PATCH_MODE:-captured}"
 APPLY_STAGING="${GPUI_APPLY_STAGING:-0}"
+ARCHS="${GPUI_ARCHS:-x86_64}"
 PATCH_LAYERS="${GPUI_PATCH_LAYERS-0003 0002 0004 0005 0006}"
 JOBS="${JOBS:-3}"
 MIN_FREE_GB="${MIN_FREE_GB:-3}"
@@ -146,12 +152,13 @@ case "$PATCH_MODE" in
         ;;
 esac
 
-# --- configure + build (x86_64 only) -----------------------------------------
+# --- configure + build -------------------------------------------------------
 cd "$SRC_DIR"
 if command -v autoreconf >/dev/null 2>&1; then
     autoreconf -f
 fi
 CFLAGS="-O2 -msse3" ./configure \
+    --enable-archs="$ARCHS" \
     --disable-tests \
     --without-vkd3d \
     ${EXTRA_CONFIGURE_FLAGS:-}
@@ -162,7 +169,7 @@ rm -rf "$STAGING_DIR"
 make install DESTDIR="$STAGING_DIR"
 
 # --- package -----------------------------------------------------------------
-PACKAGE="wine-${WINE_VERSION}-gpui-x86_64.tar.xz"
+PACKAGE="wine-${WINE_VERSION}-gpui-${ARCHS}.tar.xz"
 tar -cJf "$OUT_DIR/$PACKAGE" -C "$STAGING_DIR" .
 (
     cd "$OUT_DIR"
@@ -178,7 +185,7 @@ tar -cJf "$OUT_DIR/$PACKAGE" -C "$STAGING_DIR" .
         echo "patch_ref=$PATCH_REF"
         echo "captured_patch_sha256=$CAPTURED_PATCH_SHA256"
         echo "soda_commit=$SODA_COMMIT"
-        echo "configure_flags=--disable-tests --without-vkd3d (archs: i386,x86_64)"
+        echo "configure_flags=--enable-archs=$ARCHS --disable-tests --without-vkd3d"
         echo "cflags=-O2 -msse3"
         echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } > BUILDINFO.txt

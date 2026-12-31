@@ -20,11 +20,18 @@ permissions:
 
 jobs:
   build:
-    name: Build Wine (x86_64, captured patch)
+    name: Build Wine (${{ matrix.arch }}, captured patch)
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
       contents: read
+    strategy:
+      # One arch per package: in a dual-arch build upstream Wine only
+      # compiles the Wayland driver's unixlib for i386 (see
+      # scripts/build-wine.sh GPUI_ARCHS note).
+      matrix:
+        arch: [x86_64, i386]
+      fail-fast: false
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -36,6 +43,7 @@ jobs:
         run: |
           docker run --rm \
             -e GPUI_PATCH_MODE=captured \
+            -e GPUI_ARCHS=${{ matrix.arch }} \
             -e MIN_FREE_GB=2 \
             -e JOBS=4 \
             -v "$PWD:/work/rust-gpui-windows-on-wine" \
@@ -43,6 +51,8 @@ jobs:
             rust-gpui-wine-builder bash scripts/build-wine.sh
 
       - name: Verify artifacts
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           cd out
           echo "== sha256 =="
@@ -50,29 +60,28 @@ jobs:
           echo "== BUILDINFO =="
           cat BUILDINFO.txt
           grep -q '^staging=not-applied$' BUILDINFO.txt
+          grep -qx "configure_flags=--enable-archs=$ARCH --disable-tests --without-vkd3d" BUILDINFO.txt
           PATCH_SHA=$(sha256sum ../patches/wine-11.22-gpui.patch | awk '{print $1}')
           grep -qx "captured_patch_sha256=$PATCH_SHA" BUILDINFO.txt
           echo "== tarball wayland entries =="
-          tar -tJf wine-11.22-gpui-x86_64.tar.xz > /tmp/tar-listing.txt
+          tar -tJf "wine-11.22-gpui-$ARCH.tar.xz" > /tmp/tar-listing.txt
           grep -i wayland /tmp/tar-listing.txt
           for p in \
-            'lib/wine/x86_64-unix/winewayland.so' \
-            'lib/wine/x86_64-windows/winewayland.drv' \
-            'lib/wine/i386-unix/winewayland.so' \
-            'lib/wine/i386-windows/winewayland.drv'; do
+            "lib/wine/$ARCH-unix/winewayland.so" \
+            "lib/wine/$ARCH-windows/winewayland.drv"; do
             echo "check: $p"
             grep -q "$p" /tmp/tar-listing.txt
           done
           echo "== wine version =="
           staging/usr/local/bin/wine --version
-          ls -lh wine-11.22-gpui-x86_64.tar.xz
+          ls -lh "wine-11.22-gpui-$ARCH.tar.xz"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: wine-11.22-gpui-x86_64
+          name: wine-11.22-gpui-${{ matrix.arch }}
           path: |
-            out/wine-11.22-gpui-x86_64.tar.xz
+            out/wine-11.22-gpui-${{ matrix.arch }}.tar.xz
             out/SHA256SUMS
             out/BUILDINFO.txt
           if-no-files-found: error
@@ -194,16 +203,25 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Download build artifact
+      - name: Download build artifacts (both arches)
         uses: actions/download-artifact@v4
         with:
-          name: wine-11.22-gpui-x86_64
           path: release-assets
+
+      - name: Stage release files (unique names per arch)
+        run: |
+          for arch in x86_64 i386; do
+            mv "release-assets/wine-11.22-gpui-$arch/SHA256SUMS" "release-assets/SHA256SUMS-$arch"
+            mv "release-assets/wine-11.22-gpui-$arch/BUILDINFO.txt" "release-assets/BUILDINFO-$arch.txt"
+          done
+          ls -lh release-assets/*
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-assets/wine-11.22-gpui-x86_64.tar.xz
+          subject-path: |
+            release-assets/wine-11.22-gpui-x86_64/wine-11.22-gpui-x86_64.tar.xz
+            release-assets/wine-11.22-gpui-i386/wine-11.22-gpui-i386.tar.xz
 
       - name: Create draft release
         uses: softprops/action-gh-release@v2
@@ -211,6 +229,9 @@ jobs:
           draft: true
           generate_release_notes: true
           files: |
-            release-assets/wine-11.22-gpui-x86_64.tar.xz
-            release-assets/SHA256SUMS
-            release-assets/BUILDINFO.txt
+            release-assets/wine-11.22-gpui-x86_64/wine-11.22-gpui-x86_64.tar.xz
+            release-assets/wine-11.22-gpui-i386/wine-11.22-gpui-i386.tar.xz
+            release-assets/SHA256SUMS-x86_64
+            release-assets/SHA256SUMS-i386
+            release-assets/BUILDINFO-x86_64.txt
+            release-assets/BUILDINFO-i386.txt
