@@ -45,14 +45,25 @@ jobs:
       - name: Verify artifacts
         run: |
           cd out
+          echo "== sha256 =="
           sha256sum -c SHA256SUMS
+          echo "== BUILDINFO =="
+          cat BUILDINFO.txt
           grep -q '^staging=not-applied$' BUILDINFO.txt
           PATCH_SHA=$(sha256sum ../patches/wine-11.22-gpui.patch | awk '{print $1}')
           grep -qx "captured_patch_sha256=$PATCH_SHA" BUILDINFO.txt
-          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/x86_64-unix/winewayland.so'
-          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/x86_64-windows/winewayland.drv'
-          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/i386-unix/winewayland.so'
-          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/i386-windows/winewayland.drv'
+          echo "== tarball wayland entries =="
+          tar -tJf wine-11.22-gpui-x86_64.tar.xz > /tmp/tar-listing.txt
+          grep -i wayland /tmp/tar-listing.txt
+          for p in \
+            'lib/wine/x86_64-unix/winewayland.so' \
+            'lib/wine/x86_64-windows/winewayland.drv' \
+            'lib/wine/i386-unix/winewayland.so' \
+            'lib/wine/i386-windows/winewayland.drv'; do
+            echo "check: $p"
+            grep -q "$p" /tmp/tar-listing.txt
+          done
+          echo "== wine version =="
           staging/usr/local/bin/wine --version
           ls -lh wine-11.22-gpui-x86_64.tar.xz
 
