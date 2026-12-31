@@ -27,16 +27,21 @@ export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
 # Invoke wineboot/wineserver as sibling binaries when present: going
 # through `wine wineboot` fails with "Application could not be started".
 WINEBOOT_BIN="$(dirname "$WINE_BIN")/wineboot"
+# Run wineboot without a display: with DISPLAY set (e.g. Xvfb in CI) the
+# first-init Mono installer dialog appears and blocks forever waiting
+# for a click; headless init via the null driver completes silently.
 if [ -x "$WINEBOOT_BIN" ]; then
-    timeout 180 "$WINEBOOT_BIN" --init || true
+    timeout 180 env -u DISPLAY "$WINEBOOT_BIN" --init || true
 else
-    timeout 180 "$WINE_BIN" wineboot --init || true
+    timeout 180 env -u DISPLAY "$WINE_BIN" wineboot --init || true
 fi
 WINESERVER_BIN="$(dirname "$WINE_BIN")/wineserver"
+# Bounded wait: a leftover process (e.g. a mono-installer dialog from a
+# timed-out wineboot) would otherwise keep the server alive forever.
 if [ -x "$WINESERVER_BIN" ]; then
-    "$WINESERVER_BIN" -w || true
+    timeout 60 "$WINESERVER_BIN" -w || true
 else
-    "$WINE_BIN" wineserver -w || true
+    timeout 60 "$WINE_BIN" wineserver -w || true
 fi
 
 SYSTEM32="$PREFIX_DIR/drive_c/windows/system32"
@@ -59,7 +64,7 @@ for f in /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf \
         cp "$f" "$FONTS_DIR/"
     fi
 done
-"$WINE_BIN" reg add \
+timeout 120 "$WINE_BIN" reg add \
     "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes" \
     /v Tahoma /d "DejaVu Sans" /f \
     || echo "WARNING: could not set Tahoma font substitution" >&2

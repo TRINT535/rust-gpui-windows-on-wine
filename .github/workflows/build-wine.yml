@@ -116,6 +116,7 @@ jobs:
           cargo xwin build --release --target x86_64-pc-windows-msvc --manifest-path fxc-helper/Cargo.toml
 
       - name: Set up Wine prefix (dm-stub + font substitution)
+        timeout-minutes: 15
         run: |
           bash scripts/setup-prefix.sh "$PWD/wine-install" "$PWD/ci-prefix" \
             "$PWD/target/x86_64-pc-windows-msvc/release/directmanipulation.dll"
