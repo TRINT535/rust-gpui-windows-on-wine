@@ -51,6 +51,8 @@ jobs:
           grep -qx "captured_patch_sha256=$PATCH_SHA" BUILDINFO.txt
           tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/x86_64-unix/winewayland.so'
           tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/x86_64-windows/winewayland.drv'
+          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/i386-unix/winewayland.so'
+          tar -tJf wine-11.22-gpui-x86_64.tar.xz | grep -qx './usr/local/lib/wine/i386-windows/winewayland.drv'
           staging/usr/local/bin/wine --version
           ls -lh wine-11.22-gpui-x86_64.tar.xz
 

@@ -151,8 +151,7 @@ cd "$SRC_DIR"
 if command -v autoreconf >/dev/null 2>&1; then
     autoreconf -f
 fi
-CFLAGS="-O2 -march=x86-64 -msse3" ./configure \
-    --enable-archs=x86_64 \
+CFLAGS="-O2 -msse3" ./configure \
     --disable-tests \
     --without-vkd3d \
     ${EXTRA_CONFIGURE_FLAGS:-}
@@ -179,8 +178,8 @@ tar -cJf "$OUT_DIR/$PACKAGE" -C "$STAGING_DIR" .
         echo "patch_ref=$PATCH_REF"
         echo "captured_patch_sha256=$CAPTURED_PATCH_SHA256"
         echo "soda_commit=$SODA_COMMIT"
-        echo "configure_flags=--enable-archs=x86_64 --disable-tests --without-vkd3d"
-        echo "cflags=-O2 -march=x86-64 -msse3"
+        echo "configure_flags=--disable-tests --without-vkd3d (archs: i386,x86_64)"
+        echo "cflags=-O2 -msse3"
         echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } > BUILDINFO.txt
 )
