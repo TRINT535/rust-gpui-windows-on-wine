@@ -2,7 +2,7 @@
 
 `wine-11.22-gpui.patch` is the complete, tested delta between the
 **pristine WineHQ 11.22 release tarball** and the tree this repository
-builds and tests. It is a `git diff` against that baseline (45 files),
+builds and tests. It is a `git diff` against that baseline (46 files),
 so `scripts/build-wine.sh` can reproduce the build from pinned sources
 with one `patch -p1` (the script's default `captured` mode).
 
@@ -11,7 +11,7 @@ with one `patch -p1` (the script's default `captured` mode).
 An earlier version of this repository claimed the base was
 "WineHQ 11.22 + Wine-Staging". Verification against a pristine
 upstream tree showed the actual build tree differs from upstream in
-only those 45 files — none of them from Wine-Staging: the
+only those 46 files — none of them from Wine-Staging: the
 `.staging-applied` marker existed, but the Staging patchset was never
 effectively applied in the container (no staging fonts, no
 `programs/winecfg/staging.c`, upstream d3drm stubs intact, …). The
@@ -47,8 +47,9 @@ Manual merges that differ from a plain `patch` application:
   (`push_free_bo`/`pop_free_bo`, cleanup eviction sweep, retired-block
   bound; adapted with an explicit `gl_info` local in `push_free_bo`)
   and the d3d11 fence wiring in `dlls/d3d11/device.c`
-  (`Signal`/`Wait`/`CreateFence`/`OpenSharedFence` onto the existing
-  `d3d11_fence_*` implementations). The one deliberate omission is
+  (`Signal`/`Wait`/`CreateFence`/`OpenSharedFence` onto the
+  `d3d11_fence_*` implementations in the new `dlls/d3d11/fence.c`
+  file that this series adds). The one deliberate omission is
   `texture_vk.c`: the Vulkan raw-blit optimisation was reverted to
   upstream because this build is compiled `--without-vkd3d` and uses
   the GL path (the object compiles but the Vulkan backend stays
