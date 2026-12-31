@@ -324,18 +324,22 @@ of leaving it and what a proper replacement would look like.
 - **`texture_vk.c` raw-blit optimisation skipped** and one cosmetic
   TRACE-removal hunk not ported. The build is `--without-vkd3d`, so the
   Vulkan path is inactive; revisit only if a Vulkan build is wanted.
-- **Wine test suites run in CI (informational).** The `wine-tests` job
-  builds with tests enabled and runs the dwrite/dxgi/d3d11/dcomp suites
-  under Xvfb. First full CI pass: d3d11 clean; dxgi has environment
-  failures only (refresh rate 0/1, window-rect expectations vs the
-  1280x800 Xvfb screen, several sections skipped for screen size);
-  dwrite layout has 3 failures in `HitTestTextRange`, which is an
-  upstream stub (`fixme:dwrite:dwritetextlayout_HitTestTextRange ...
-  stub`) unrelated to the 0003 port; dcomp has no test directory
-  upstream. Logs are kept as the `wine-tests-logs` artifact. The job
-  does not gate yet: promoting it needs those environment failures
-  triaged first (e.g. a larger virtual screen, and confirming the
-  dwrite layout failures against a pristine-11.22 baseline).
+- **Wine test suites run in CI (informational).** The `wine-tests` jobs
+  build with tests enabled and run the dwrite/dxgi/d3d11 suites under
+  Xvfb, each DLL in parallel in patched and pristine-11.22 variants.
+  Baseline comparison: dwrite is byte-identical between variants (the
+  same 3 `HitTestTextRange` failures — an upstream stub, not a 0003
+  regression); d3d11 is clean in both. dxgi could not be compared yet:
+  both legs died early from test-harness instability (explorer/Xvfb
+  startup inside the container: `BadCursor` and "no driver could be
+  loaded" on one leg, an execute-access page fault on the other)
+  rather than reaching the suite body. Earlier single-job runs at
+  1280x800 showed only environment failures in dxgi (refresh rate,
+  window rects, screen-fit skips). dcomp has no test directory
+  upstream. Logs are kept as `wine-tests-<dll>-<variant>` artifacts.
+  The jobs do not gate yet: promoting them needs the dxgi harness
+  startup hardened (server-ready wait) and the remaining environment
+  noise triaged.
 - **No i386 package.** A dual-arch build drops the x86_64 Wayland
   unixlib (upstream makedep only compiles it for i386), and a pure-i386
   build fails in winebuild's host import-lib rule for msvcr70
