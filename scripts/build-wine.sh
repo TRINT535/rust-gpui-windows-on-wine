@@ -122,8 +122,17 @@ case "$PATCH_MODE" in
         fi
         CAPTURED_PATCH_SHA256="$(sha256sum "$CAPTURED_PATCH" | awk '{print $1}')"
         PATCH_REF="captured:patches/wine-${WINE_VERSION}-gpui.patch"
-        echo "== Applying captured patch series (sha256 $CAPTURED_PATCH_SHA256)"
-        patch -d "$SRC_DIR" -p1 < "$CAPTURED_PATCH"
+        # Cache restore (CI) may bring back an already-patched tree:
+        # detect via marker file and skip re-applying (every hunk would
+        # reject). The marker records the patch digest it was made with.
+        PATCH_MARKER="$SRC_DIR/.gpui-patch-applied"
+        if [ -f "$PATCH_MARKER" ] && [ "$(cat "$PATCH_MARKER")" = "$CAPTURED_PATCH_SHA256" ]; then
+            echo "== Captured patch already applied (marker matches sha256 $CAPTURED_PATCH_SHA256), skipping"
+        else
+            echo "== Applying captured patch series (sha256 $CAPTURED_PATCH_SHA256)"
+            patch -d "$SRC_DIR" -p1 < "$CAPTURED_PATCH"
+            echo "$CAPTURED_PATCH_SHA256" > "$PATCH_MARKER"
+        fi
         check_disk
         ;;
     soda)

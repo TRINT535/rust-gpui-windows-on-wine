@@ -48,11 +48,10 @@ jobs:
           path: out/build
           # Keyed strictly on the captured patch digest plus the build
           # script and Containerfile: any change to the patch series (or
-          # to how it is applied) invalidates the tree. No branch-loose
-          # restore keys across patch changes.
+          # to how it is applied) invalidates the tree. No restore-keys:
+          # a prefix-only restore could bring back a tree built with a
+          # different patch, which make would then not rebuild over.
           key: wine-src-${{ matrix.arch }}-${{ hashFiles('patches/wine-11.22-gpui.patch', 'scripts/build-wine.sh', 'Containerfile') }}
-          restore-keys: |
-            wine-src-${{ matrix.arch }}-
 
       - name: Build Wine inside the container
         run: |
@@ -237,8 +236,6 @@ jobs:
         with:
           path: out/build
           key: wine-src-tests-${{ matrix.variant }}-${{ matrix.variant == 'patched' && hashFiles('patches/wine-11.22-gpui.patch', 'scripts/build-wine.sh', 'Containerfile') || 'pristine-11.22' }}
-          restore-keys: |
-            wine-src-tests-${{ matrix.variant }}-
 
       - name: Build Wine with tests enabled
         env:
