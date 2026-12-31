@@ -264,6 +264,8 @@ jobs:
           docker run --rm \
             -e DISPLAY=:99 \
             -e WINEDLLOVERRIDES='mscoree,mshtml=' \
+            -e TEST_DLL="$DLL" \
+            -e TEST_VARIANT="$VARIANT" \
             -v "$PWD:/work/rust-gpui-windows-on-wine" \
             -w /work/rust-gpui-windows-on-wine/out/build/wine-src \
             rust-gpui-wine-builder bash -c '
@@ -273,9 +275,9 @@ jobs:
               Xvfb :99 -screen 0 2560x1600x24 > /tmp/xvfb.log 2>&1 &
               sleep 2
               mkdir -p /work/rust-gpui-windows-on-wine/testlogs
-              out=/work/rust-gpui-windows-on-wine/testlogs/$DLL-$VARIANT.log
-              echo "===== $DLL ($VARIANT) ====="
-              timeout 900 make -C dlls/$DLL/tests test > "$out" 2>&1 || true
+              out=/work/rust-gpui-windows-on-wine/testlogs/$TEST_DLL-$TEST_VARIANT.log
+              echo "===== $TEST_DLL ($TEST_VARIANT) ====="
+              timeout 900 make -C dlls/$TEST_DLL/tests test > "$out" 2>&1 || true
               grep -c "Test failed" "$out" || true
               grep "Test failed" "$out" | head -20 || true
             '
