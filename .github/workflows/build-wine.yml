@@ -64,6 +64,101 @@ jobs:
             out/BUILDINFO.txt
           if-no-files-found: error
 
+  spike-smoke:
+    name: GPUI spike smoke test on the built Wine
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      DISPLAY: ':99'
+      WINEPREFIX: ${{ github.workspace }}/ci-prefix
+      WINEDLLOVERRIDES: 'directmanipulation=n,mscoree,mshtml='
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download built Wine artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wine-11.22-gpui-x86_64
+          path: wine-dist
+
+      - name: Extract Wine install
+        run: |
+          mkdir -p wine-install
+          tar -xJf wine-dist/wine-11.22-gpui-x86_64.tar.xz -C wine-install
+          wine-install/usr/local/bin/wine --version
+
+      - name: Install host tools (Xvfb, ffmpeg, clang/lld for cargo-xwin)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb ffmpeg clang lld
+
+      - name: Start Xvfb
+        run: |
+          Xvfb :99 -screen 0 1280x800x24 > xvfb.log 2>&1 &
+          sleep 2
+
+      - name: Install Rust 1.100.0 + windows-msvc target + cargo-xwin
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup target add --toolchain 1.100.0 x86_64-pc-windows-msvc
+          cargo install cargo-xwin --locked
+
+      - name: Build dm-stub and fxc-helper
+        run: |
+          cargo xwin build --release --target x86_64-pc-windows-msvc --manifest-path dm-stub/Cargo.toml
+          cargo xwin build --release --target x86_64-pc-windows-msvc --manifest-path fxc-helper/Cargo.toml
+
+      - name: Set up Wine prefix (dm-stub + font substitution)
+        run: |
+          bash scripts/setup-prefix.sh "$PWD/wine-install" "$PWD/ci-prefix" \
+            "$PWD/target/x86_64-pc-windows-msvc/release/directmanipulation.dll"
+
+      - name: Fetch spike dependencies (provides the HLSL source)
+        run: cargo fetch --target x86_64-pc-windows-msvc --manifest-path gpui-spike/Cargo.toml
+
+      - name: Generate GPUI shaders with the built Wine (fxc-helper)
+        env:
+          WINE_BIN: ${{ github.workspace }}/wine-install/usr/local/bin/wine
+          WINEPATH_BIN: ${{ github.workspace }}/wine-install/usr/local/bin/winepath
+          FXC_HELPER: ${{ github.workspace }}/target/x86_64-pc-windows-msvc/release/fxc-helper.exe
+        run: bash gpui-spike/gen-shaders.sh "$PWD/shaders"
+
+      - name: Cross-build GPUI spike for Windows
+        env:
+          GPUI_SHADERS_DIR: ${{ github.workspace }}/shaders
+        run: cargo xwin build --release --target x86_64-pc-windows-msvc --manifest-path gpui-spike/Cargo.toml
+
+      - name: Run spike under the built Wine (Xvfb) and screenshot
+        run: |
+          set -e
+          WINE_INSTALL="$PWD/wine-install"
+          "$WINE_INSTALL/usr/local/bin/wine" \
+            "$PWD/target/x86_64-pc-windows-msvc/release/gpui-spike.exe" \
+            > spike.log 2>&1 &
+          WINE_PID=$!
+          sleep 25
+          ffmpeg -y -loglevel error -f x11grab -video_size 1280x800 -i :99+0+0 -frames:v 1 spike-smoke.png
+          kill $WINE_PID 2>/dev/null || true
+          sleep 2
+          WINEPREFIX="$PWD/ci-prefix" "$WINE_INSTALL/usr/local/bin/wineserver" -k || true
+          grep -q "Created device with Direct3D 11.1" spike.log
+          grep -q "Failed to resize" spike.log && { echo "unexpected resize failure in spike log"; exit 1; } || true
+          ls -lh spike-smoke.png spike.log
+
+      - name: Upload smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-spike-smoke
+          path: |
+            spike-smoke.png
+            spike.log
+          if-no-files-found: ignore
+
   release:
     name: Draft GitHub Release (tags only)
     if: startsWith(github.ref, 'refs/tags/v')
